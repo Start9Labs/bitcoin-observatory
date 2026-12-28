@@ -2,6 +2,7 @@
 
 use std::{
     io::Read,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -10,7 +11,7 @@ use std::{
 use axum::{
     Router,
     body::{Body, Bytes},
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{HeaderMap, Request, Response, StatusCode, header},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -31,6 +32,7 @@ use crate::{
 };
 
 const PASSWORD: &str = "a fine password";
+const TEST_PROXY: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
 
 const WAITING_TX: &str = "11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa";
 const COINBASE_TX: &str = "33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc";
@@ -383,7 +385,7 @@ impl Server {
         tokio::spawn(addrs::follow(app.clone()));
         tokio::spawn(indexer::follow(app.clone()));
         tokio::spawn(poller::Poller::new(app.clone(), dir.join("history.json")).run());
-        let router = http::router(app.clone(), &dir.join("web"));
+        let router = http::router(app.clone(), &dir.join("web"), Some(TEST_PROXY));
         Self {
             app,
             router,
@@ -475,7 +477,7 @@ async fn follows_a_node_through_its_life() {
     let gzipped = server.request("/api/stream", "gzip").await;
     assert_eq!(gzipped.headers()[header::CONTENT_ENCODING], "gzip");
     let gzipped = tokio::spawn(gzipped.into_body().collect());
-    let response = server.request("/api/stream", "br, gzip;q=0").await;
+    let response = server.request("/api/stream", "br, gzip; Q=0").await;
     assert_eq!(
         response.headers()[header::CONTENT_TYPE],
         "text/event-stream"
@@ -657,6 +659,10 @@ async fn serves_without_a_node_or_a_web_app() {
             "{path}"
         );
     }
+
+    let missing = server.request("/chunk-B9nr-8Jt.js", "gzip").await;
+    assert_eq!(missing.status(), 404);
+    assert_eq!(missing.headers()[header::CACHE_CONTROL], "no-cache");
 
     let web = dir.0.join("web");
     std::fs::write(web.join("index.html"), "<!doctype html>".repeat(9)).unwrap();
@@ -1453,6 +1459,7 @@ impl Server {
     /// A GET through a proxy that saw it come from `visitor`.
     async fn visit(&self, visitor: &str, path: &str) -> Response<Body> {
         let request = Request::get(path)
+            .extension(ConnectInfo(SocketAddr::new(TEST_PROXY, 8080)))
             .header("x-forwarded-for", visitor)
             .body(Body::empty())
             .unwrap();
@@ -1510,6 +1517,10 @@ async fn public_mode_shows_everyone_what_a_login_does() {
         .read_to_end(&mut unpacked)
         .unwrap();
     assert_eq!(unpacked, server.bytes("/api/addrs.bin").await);
+    let plain = server
+        .request("/api/addrs.bin", "gzip;q=0.5, identity;q=1")
+        .await;
+    assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1576,10 +1587,16 @@ async fn public_mode_limits_each_visitor() {
     for _ in 0..6 {
         assert_eq!(server.visit(bob, &path).await.status(), 200);
     }
-    for expected in [200, 200, 429] {
+    let search = format!("/api/search?q={ADDRESS}");
+    for (route, expected) in [(&search, 200), (&path, 200), (&search, 429)] {
         server.app.indexer.as_ref().unwrap().forget();
-        assert_eq!(server.visit(bob, &path).await.status(), expected);
+        assert_eq!(server.visit(bob, route).await.status(), expected);
     }
+
+    let carol = "198.51.100.3";
+    assert_eq!(server.visit(carol, &path).await.status(), 200);
+    assert_eq!(server.visit(bob, &path).await.status(), 200);
+    assert_eq!(server.visit(bob, &search).await.status(), 200);
 
     let mut streams = vec![];
     for _ in 0..4 {

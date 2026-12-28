@@ -5,6 +5,7 @@
 //
 // --ibd starts the node at 35% of the chain and syncs it forward.
 // --auth requires a login; the password is `observatory`. --no-password also leaves none set.
+// --public takes precedence over both.
 // --signalling adds a soft fork that miners are signalling for.
 // --no-indexer turns address lookup off.
 
@@ -22,7 +23,7 @@ const IBD = process.argv.includes('--ibd')
 const NO_PASSWORD = process.argv.includes('--no-password')
 const PUBLIC = process.argv.includes('--public')
 const AUTH = !PUBLIC && (NO_PASSWORD || process.argv.includes('--auth'))
-const INDEXER = process.argv.includes('--no-indexer') ? null : 'ElectrumX mock 1.4'
+const INDEXER = process.argv.includes('--no-indexer') ? null : 'Fulcrum mock 1.4'
 const BITCOIN_ADDRESS = /^(bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/
 const PASSWORD = 'observatory'
 const COOKIE = 'obs_session=mock'
@@ -751,7 +752,7 @@ const mempoolDetail = () => {
 const searchFor = (q) => {
   if (BITCOIN_ADDRESS.test(q)) {
     if (!INDEXER)
-      return { results: [], note: 'Address lookup is off. Ask whoever runs this server to connect an Electrum server.' }
+      return { results: [], note: 'Address lookup is off. Ask whoever runs this server to connect Fulcrum.' }
     const a = addressDetail(q)
     return { results: [{ kind: 'bitcoinAddress', address: q, balance: a.balance, txCount: a.txCount }], note: null }
   }
@@ -784,8 +785,16 @@ createServer(async (req, res) => {
   const path = url.pathname
   let m
   const authenticated = !AUTH || (req.headers.cookie ?? '').includes(COOKIE)
-  if (path === '/api/session') return json(res, { authenticated, passwordSet: !NO_PASSWORD, passwordHelp: NO_PASSWORD ? 'Set OBS_PASSWORD and restart the server.' : null, public: PUBLIC })
+  if (path === '/api/session') return json(res, {
+    authenticated, passwordSet: !PUBLIC && !NO_PASSWORD,
+    passwordHelp: !PUBLIC && NO_PASSWORD ? 'Set OBS_PASSWORD and restart the server.' : null,
+    public: PUBLIC,
+  })
   if (path === '/api/health') return json(res, { status: 'ok', statusMessage: null })
+  if (PUBLIC && req.method === 'POST' && (path === '/api/login' || path === '/api/logout')) {
+    res.writeHead(204)
+    return res.end()
+  }
   if (path === '/api/login' && req.method === 'POST') {
     const ok = !NO_PASSWORD && JSON.parse((await body(req)) || '{}').password === PASSWORD
     res.writeHead(ok ? 204 : 401, ok ? { 'set-cookie': `${COOKIE}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000` } : {})

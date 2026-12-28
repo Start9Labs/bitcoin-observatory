@@ -6,23 +6,30 @@ import { timer } from 'rxjs'
 export const statusOf = (error: unknown) =>
   error instanceof Refusal ? error.status : null
 
-/** Whether the server has asked for a pause, which `retryRefused` waits out. */
-export const isRefused = (resource: ResourceRef<unknown>) =>
-  statusOf(resource.error()) === 429
+function canRetry(error: unknown): error is Refusal {
+  return (
+    error instanceof Refusal &&
+    (error.status === 429 ||
+      (error.status === 503 && error.retryAfter !== null))
+  )
+}
+
+export const isAwaitingRetry = (resource: ResourceRef<unknown>) =>
+  canRetry(resource.error())
 
 export const refresh = (resource: ResourceRef<unknown>) =>
-  !isRefused(resource) && resource.reload()
+  !isAwaitingRetry(resource) && resource.reload()
 
 const FIRST_WAIT = 5
 const LONGEST_WAIT = 60
 
-/** Loads again after a refusal for asking too often: when the server said to, or else after twice as long each time. */
+/** Waits out a rate limit or overload, not a 503 without Retry-After. */
 export function retryRefused(resource: ResourceRef<unknown>) {
   let wait = FIRST_WAIT
   return effect(onCleanup => {
     if (resource.hasValue()) wait = FIRST_WAIT
     const error = resource.error()
-    if (!(error instanceof Refusal) || error.status !== 429) return
+    if (!canRetry(error)) return
     const retry = timer((error.retryAfter ?? wait) * 1000).subscribe(() =>
       resource.reload(),
     )

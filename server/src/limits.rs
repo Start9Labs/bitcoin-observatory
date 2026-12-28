@@ -17,6 +17,7 @@ const STREAMS_EACH: usize = 4;
 const STREAMS: usize = 2000;
 const VISITORS: usize = 50_000;
 const SWEEP: Duration = Duration::from_secs(60);
+const SWEEP_WHEN_FULL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy)]
 struct Visitor {
@@ -87,10 +88,14 @@ impl Limits {
 }
 
 impl Table {
-    /// `None` for a newcomer while the table is full of active visitors.
+    /// Refuses newcomers at capacity; a request cannot force an immediate sweep.
     fn visitor(&mut self, visitor: IpAddr, now: Instant) -> Option<&mut Visitor> {
-        let full = self.visitors.len() >= VISITORS;
-        if full || now.saturating_duration_since(self.swept) >= SWEEP {
+        let interval = if self.visitors.len() >= VISITORS {
+            SWEEP_WHEN_FULL
+        } else {
+            SWEEP
+        };
+        if now.saturating_duration_since(self.swept) >= interval {
             self.swept = now;
             self.visitors
                 .retain(|_, entry| entry.streams > 0 || entry.restored > now);
@@ -172,15 +177,18 @@ mod tests {
 
     #[test]
     fn idle_visitors_are_forgotten_and_the_rest_are_bounded() {
-        let (limits, start) = (Limits::default(), Instant::now());
+        let limits = Limits::default();
+        let start = limits.0.lock().unwrap().swept;
         let visitor = |n: usize| IpAddr::from(std::net::Ipv4Addr::from(n as u32));
         let count = || limits.0.lock().unwrap().visitors.len();
         for n in 0..VISITORS {
             assert!(limits.spend_at(visitor(n), LOOKUP, start).is_ok());
         }
-        assert!(limits.spend_at(visitor(VISITORS), LOOKUP, start).is_err());
-        assert!(limits.spend_at(visitor(0), LOOKUP, start).is_ok());
+        let soon = start + SWEEP_WHEN_FULL / 2;
+        assert!(limits.spend_at(visitor(VISITORS), LOOKUP, soon).is_err());
+        assert!(limits.spend_at(visitor(0), LOOKUP, soon).is_ok());
         assert_eq!(count(), VISITORS);
+        assert_eq!(limits.0.lock().unwrap().swept, start);
         assert!(limits.open_stream(visitor(1)));
         let later = start + SWEEP * 2;
         assert!(limits.spend_at(visitor(VISITORS), LOOKUP, later).is_ok());

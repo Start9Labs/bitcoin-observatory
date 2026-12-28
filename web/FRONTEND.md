@@ -33,8 +33,9 @@ Same-origin `/api`, through the functions of `@observatory/scene/feed` alone.
 
 - `AuthService` holds the `Session`. The `''` route matches the observatory when it is
   authenticated, as everyone is in public mode, and the login page otherwise, so every login or logout re-runs the match.
-- A `resource` over a lookup goes through `AuthService.guard`, pairs with `retryRefused`, which waits
-  out a `429`, and shows its error through the `refusal` pipe; a periodic reload calls `refresh`.
+- A `resource` over a lookup goes through `AuthService.guard`, pairs with `retryRefused` to wait out
+  a `429` or a `503` with `Retry-After`, and shows its error through the `refusal` pipe. A periodic
+  reload calls `refresh`.
 - `FeedService` owns the one feed, exposes its state as signals and hands the feed itself to the
   scene. The observatory page provides it, so it opens after login and closes on logout.
 - `SelectionService`, provided beside it, holds the open card and the ones it was reached through:

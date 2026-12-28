@@ -18,7 +18,14 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use std::{env, error::Error, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    env,
+    error::Error,
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::http::Uri;
 use rpc::Credentials;
@@ -110,6 +117,14 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     };
     let history = state::load_history(&history_file);
     let app = Arc::new(state::App::new(help, auth, rpc, indexer, history, cache));
+    let trusted_proxy = match var("OBS_TRUSTED_PROXY", "").as_str() {
+        "" => None,
+        address => Some(
+            address
+                .parse::<IpAddr>()
+                .map_err(|_| "OBS_TRUSTED_PROXY must be an IP address")?,
+        ),
+    };
     let listener = TcpListener::bind(var("OBS_LISTEN", "[::]:8080")).await?;
     eprintln!("listening on {}", listener.local_addr()?);
 
@@ -118,7 +133,11 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     tokio::spawn(indexer::follow(app.clone()));
     tokio::spawn(poller::Poller::new(app.clone(), history_file.clone()).run());
 
-    let router = http::router(app.clone(), &PathBuf::from(var("OBS_WEB_DIR", "/web")));
+    let router = http::router(
+        app.clone(),
+        &PathBuf::from(var("OBS_WEB_DIR", "/web")),
+        trusted_proxy,
+    );
     let mut stopping = app.stop.subscribe();
     let server = axum::serve(
         listener,

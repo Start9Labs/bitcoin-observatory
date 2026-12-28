@@ -1,6 +1,6 @@
 //! Bitcoin addresses: which are valid, on which chains, and the script each one pays.
 
-use bech32::segwit;
+use bech32::{primitives::segwit::MAX_STRING_LENGTH, segwit};
 use sha2::{Digest, Sha256};
 
 pub struct Address {
@@ -20,6 +20,9 @@ const ANY_TEST: &[&str] = &["test", "testnet4", "signet", "regtest"];
 
 impl Address {
     pub fn parse(text: &str) -> Option<Self> {
+        if text.len() > MAX_STRING_LENGTH {
+            return None;
+        }
         Self::segwit(text).or_else(|| Self::base58(text))
     }
 

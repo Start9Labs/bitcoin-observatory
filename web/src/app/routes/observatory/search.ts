@@ -27,8 +27,8 @@ import { BtcPipe, ShortenPipe } from '../../pipes/format'
 import { RefusalPipe } from '../../pipes/refusal'
 import { AuthService } from '../../services/auth.service'
 import { SelectionService } from '../../services/selection.service'
+import { isAwaitingRetry, retryRefused } from '../../utils/refusal'
 import { isTyping } from '../../utils/typing'
-import { retryRefused } from '../../utils/refusal'
 
 @Component({
   selector: 'app-search',
@@ -236,8 +236,10 @@ export class Search {
   protected async first() {
     const query = this.wanted()
     if (!this.searchable(query)) return
+    const settled = this.settled.value() === query
+    if (settled && isAwaitingRetry(this.found)) return
     const response =
-      this.settled.value() === query && this.found.hasValue()
+      settled && this.found.hasValue()
         ? this.found.value()
         : await this.search(query).catch(() => null)
     if (response?.results[0] && query === this.wanted())

@@ -1,7 +1,7 @@
 //! `/api/search`: blocks and transactions from the node, Bitcoin addresses from Fulcrum,
 //! peers and their addresses from memory.
 
-use std::time::Duration;
+use std::net::IpAddr;
 
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
@@ -13,13 +13,14 @@ use crate::{
     limits,
     node::{Header, IndexInfo, satoshis},
     rpc::{Rpc, RpcResult, optional},
-    state::{App, Busy},
+    state::{App, LookupRefusal},
 };
 
 const MAX_QUERY: usize = 100;
 const MAX_RESULTS: usize = 20;
 
 enum Query {
+    Address(Address),
     Height(u32),
     Hash(String),
     Text(String),
@@ -39,7 +40,11 @@ pub fn parse_height(text: &str) -> Option<u32> {
 
 impl Query {
     fn parse(q: &str) -> Self {
-        let q = q.trim().to_lowercase();
+        let q = q.trim();
+        if let Some(address) = Address::parse(q) {
+            return Self::Address(address);
+        }
+        let q = q.to_lowercase();
         if q.len() > MAX_QUERY {
             Self::Nothing
         } else if is_hash(&q) {
@@ -79,28 +84,19 @@ struct Fees {
     base: f64,
 }
 
-/// What a search costs a visitor of public mode.
-pub fn cost(app: &App, q: &str) -> Duration {
-    match Address::parse(q.trim()) {
-        Some(address) if address.is_on(&app.chain_name()) => indexer::cost(app, &address),
-        Some(_) => Duration::ZERO,
-        None if matches!(Query::parse(q), Query::Nothing) => Duration::ZERO,
-        None => limits::LOOKUP,
-    }
-}
-
-pub async fn search(app: &App, q: &str) -> Result<SearchResponse, Busy> {
-    if let Some(address) = Address::parse(q.trim()) {
-        return by_address(app, &address).await;
-    }
+pub async fn search(app: &App, visitor: IpAddr, q: &str) -> Result<SearchResponse, LookupRefusal> {
     let found = match Query::parse(q) {
+        Query::Address(address) => return by_address(app, visitor, &address).await,
         Query::Nothing => Ok(SearchResponse::default()),
-        Query::Text(text) => Ok(SearchResponse {
-            results: search_memory(app, &text),
-            note: None,
-        }),
-        Query::Height(height) => app.paced(block_at(&app.rpc, height)).await?,
-        Query::Hash(hash) => app.paced(by_hash(&app.rpc, &hash)).await?,
+        Query::Text(text) => {
+            app.charge(visitor, limits::LOOKUP)?;
+            Ok(SearchResponse {
+                results: search_memory(app, &text),
+                note: None,
+            })
+        }
+        Query::Height(height) => app.node_lookup(visitor, block_at(&app.rpc, height)).await?,
+        Query::Hash(hash) => app.node_lookup(visitor, by_hash(&app.rpc, &hash)).await?,
     };
     Ok(found.unwrap_or_else(|e| SearchResponse {
         results: vec![],
@@ -108,18 +104,22 @@ pub async fn search(app: &App, q: &str) -> Result<SearchResponse, Busy> {
     }))
 }
 
-async fn by_address(app: &App, address: &Address) -> Result<SearchResponse, Busy> {
+async fn by_address(
+    app: &App,
+    visitor: IpAddr,
+    address: &Address,
+) -> Result<SearchResponse, LookupRefusal> {
     if !address.is_on(&app.chain_name()) {
         return Ok(SearchResponse::default());
     }
-    Ok(match indexer::look_up(app, address).await {
+    Ok(match indexer::look_up(app, visitor, address).await {
         Ok(detail) => SearchResult::BitcoinAddress {
             address: detail.address,
             balance: detail.balance,
             tx_count: detail.tx_count,
         }
         .into(),
-        Err(IndexerError::Busy) => return Err(Busy),
+        Err(IndexerError::Admission(refusal)) => return Err(refusal),
         Err(e) => SearchResponse {
             results: vec![],
             note: Some(e.to_string()),
@@ -232,6 +232,7 @@ mod tests {
     #[test]
     fn only_heights_and_hashes_reach_the_node() {
         let kind = |q: &str| match Query::parse(q) {
+            Query::Address(_) => "address".into(),
             Query::Height(height) => format!("height {height}"),
             Query::Hash(hash) => format!("hash {}", hash.len()),
             Query::Text(text) => format!("text {text}"),
@@ -245,6 +246,7 @@ mod tests {
         assert_eq!(kind(&"g".repeat(64)), format!("text {}", "g".repeat(64)));
         assert_eq!(kind("-12"), "text -12");
         assert_eq!(kind("SatosHi"), "text satoshi");
+        assert_eq!(kind(" 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa "), "address");
         assert_eq!(kind("ab"), "nothing");
         assert_eq!(kind(""), "nothing");
         assert_eq!(kind(&"a".repeat(101)), "nothing");

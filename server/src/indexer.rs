@@ -2,6 +2,7 @@
 
 use std::{
     fmt, io,
+    net::IpAddr,
     sync::{Arc, Mutex as SyncMutex, atomic::Ordering},
     time::Duration,
 };
@@ -19,7 +20,7 @@ use crate::{
     address::Address,
     api::*,
     limits,
-    state::{App, BUSY, Busy},
+    state::{App, LookupRefusal},
 };
 
 /// For a connection, a greeting or a ping.
@@ -45,8 +46,7 @@ pub enum IndexerError {
     Slow,
     TooMuchHistory,
     Refused(String),
-    /// Too many lookups are waiting already.
-    Busy,
+    Admission(LookupRefusal),
 }
 
 impl fmt::Display for IndexerError {
@@ -55,11 +55,17 @@ impl fmt::Display for IndexerError {
             Self::Off(None) => "Address lookup is off.",
             Self::Off(Some(help)) => return write!(f, "Address lookup is off. {help}"),
             Self::Unreachable => "Fulcrum cannot be reached. It may still be starting or syncing.",
-            Self::Busy => BUSY,
+            Self::Admission(refusal) => return fmt::Display::fmt(refusal, f),
             Self::Slow => "Fulcrum took too long to answer.",
             Self::TooMuchHistory => "This address has too much history to look up.",
             Self::Refused(message) => return write!(f, "Fulcrum could not answer: {message}"),
         })
+    }
+}
+
+impl From<LookupRefusal> for IndexerError {
+    fn from(refusal: LookupRefusal) -> Self {
+        Self::Admission(refusal)
     }
 }
 
@@ -295,15 +301,8 @@ fn detail(
     }
 }
 
-/// What a lookup costs a visitor of public mode: nothing where Fulcrum is not asked.
-pub fn cost(app: &App, address: &Address) -> Duration {
-    match &app.indexer {
-        Some(indexer) if indexer.kept(address).is_none() => limits::ADDRESS_LOOKUP,
-        _ => Duration::ZERO,
-    }
-}
-
-pub async fn look_up(app: &App, address: &Address) -> IndexerResult<AddressDetail> {
+/// Cache hits at admission are free. A miss spends budget before it can queue.
+pub async fn look_up(app: &App, visitor: IpAddr, address: &Address) -> IndexerResult<AddressDetail> {
     let indexer = app
         .indexer
         .as_ref()
@@ -311,11 +310,9 @@ pub async fn look_up(app: &App, address: &Address) -> IndexerResult<AddressDetai
     if let Some(detail) = indexer.kept(address) {
         return Ok(detail);
     }
-    // Takes its turn without holding up the node's lookups for as long as Fulcrum needs.
-    app.paced(async {})
-        .await
-        .map_err(|Busy| IndexerError::Busy)?;
-    let _place = indexer.room.try_acquire().map_err(|_| IndexerError::Busy)?;
+    app.charge(visitor, limits::ADDRESS_LOOKUP)?;
+    app.paced(async {}).await?;
+    let _place = indexer.room.try_acquire().map_err(|_| LookupRefusal::Busy)?;
     indexer.look_up(app, address).await
 }
 

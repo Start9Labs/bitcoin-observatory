@@ -1,8 +1,10 @@
 //! What the tasks share: the current state, the event stream, and the node's tip.
 
 use std::{
+    fmt,
     fs::File,
     io::{self, Write},
+    net::IpAddr,
     path::Path,
     sync::{Arc, RwLock, atomic::AtomicUsize},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -15,8 +17,16 @@ use tokio::{
 };
 
 use crate::{
-    addrs::AddrBook, api::*, auth::Auth, chain::ChainCache, detail::BlockContents, frames::Frame,
-    indexer::Indexer, limits::Limits, mempool::MempoolReport, rpc::Rpc,
+    addrs::AddrBook,
+    api::*,
+    auth::Auth,
+    chain::ChainCache,
+    detail::BlockContents,
+    frames::Frame,
+    indexer::Indexer,
+    limits::{self, Limits},
+    mempool::MempoolReport,
+    rpc::Rpc,
 };
 
 const LOOKUP_INTERVAL: Duration = Duration::from_millis(100);
@@ -24,11 +34,33 @@ const LOOKUP_INTERVAL: Duration = Duration::from_millis(100);
 /// lookups themselves.
 const LOOKUPS: usize = 20;
 
-/// Too many lookups are waiting already.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Busy;
+pub enum LookupRefusal {
+    Busy,
+    RateLimited(Duration),
+}
 
-pub const BUSY: &str = "The server is busy. Try again shortly.";
+impl LookupRefusal {
+    pub fn retry_after(&self) -> u64 {
+        match self {
+            Self::Busy => 3,
+            Self::RateLimited(wait) => wait.as_secs() + u64::from(wait.subsec_nanos() != 0),
+        }
+    }
+}
+
+impl fmt::Display for LookupRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Busy => f.write_str("The server is busy. Try again shortly."),
+            Self::RateLimited(_) => {
+                let wait = self.retry_after();
+                let unit = if wait == 1 { "second" } else { "seconds" };
+                write!(f, "Too many lookups. Try again in {wait} {unit}.")
+            }
+        }
+    }
+}
 
 /// How far the node has validated. `hash` is its best block, which a loaded
 /// UTXO snapshot puts above `height`.
@@ -129,9 +161,30 @@ impl App {
         self.auth.is_none()
     }
 
+    pub fn charge(&self, visitor: IpAddr, cost: Duration) -> Result<(), LookupRefusal> {
+        if self.is_public() {
+            self.limits
+                .spend(visitor, cost)
+                .map_err(LookupRefusal::RateLimited)?;
+        }
+        Ok(())
+    }
+
+    pub async fn node_lookup<T>(
+        &self,
+        visitor: IpAddr,
+        lookup: impl Future<Output = T>,
+    ) -> Result<T, LookupRefusal> {
+        self.charge(visitor, limits::LOOKUP)?;
+        self.paced(lookup).await
+    }
+
     /// Runs a client's lookup alone and no sooner than `LOOKUP_INTERVAL` after the last.
-    pub async fn paced<T>(&self, lookup: impl Future<Output = T>) -> Result<T, Busy> {
-        let _place = self.lookup_room.try_acquire().map_err(|_| Busy)?;
+    pub async fn paced<T>(&self, lookup: impl Future<Output = T>) -> Result<T, LookupRefusal> {
+        let _place = self
+            .lookup_room
+            .try_acquire()
+            .map_err(|_| LookupRefusal::Busy)?;
         let mut turn = self.lookup_turn.lock().await;
         tokio::time::sleep_until(*turn).await;
         // Set before as well, since a client that hangs up cancels the lookup.

@@ -32,7 +32,8 @@ The node needs `server=1`. A pruned node works; block and transaction details th
 | `OBS_PASSWORD_HASH` | The login password as an Argon2id hash, as `observatory hash-password` prints it | |
 | `OBS_PASSWORD` | The login password itself, hashed as the server starts; ignored when `OBS_PASSWORD_HASH` is set | |
 | `OBS_ELECTRUM_ADDR` | Fulcrum's Electrum port for address lookup, as `host:port`, plaintext TCP | off |
-| `OBS_PUBLIC` | Any value turns on public mode: no login, and lookups and streams limited per visitor | off |
+| `OBS_PUBLIC` | Any nonempty value turns on public mode: no login, and lookups and streams limited per visitor | off |
+| `OBS_TRUSTED_PROXY` | IP address of the reverse proxy allowed to supply `X-Forwarded-For` for public-mode limits | use the connection address |
 | `OBS_LISTEN` | Address and port to serve on | `[::]:8080` |
 | `OBS_DATA_DIR` | Where the server keeps its files | `/data` |
 | `OBS_WEB_DIR` | The built web app | `/web` |
@@ -42,7 +43,7 @@ The node needs `server=1`. A pruned node works; block and transaction details th
 
 With neither password variable set and public mode off, nobody can log in.
 
-Public mode shows anyone who can reach the page everything you see yourself: the node's version, uptime and the addresses it advertises, its mempool, and its peers with their addresses. Make the server reachable only through a proxy that passes each visitor's address in `X-Forwarded-For`: without the header every visitor shares one set of limits, and a visitor who can reach the server directly can forge it.
+Public mode shows anyone who can reach the page everything you see yourself: the node's version, uptime and the addresses it advertises, its mempool, and its peers with their addresses. If you serve it through a proxy, set `OBS_TRUSTED_PROXY` to that proxy's source IP as seen by the server. The proxy must replace `X-Forwarded-For` with the visitor's address or append the address it saw. Without a trusted forwarded address, requests through the proxy share its limit.
 
 ## Develop
 

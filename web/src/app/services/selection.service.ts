@@ -11,7 +11,7 @@ import {
 import type { Pick } from '@observatory/scene/contract'
 import { addressDetail, mempoolDetail, txDetail } from '@observatory/scene/feed'
 
-import { isRefused, refresh, retryRefused } from '../utils/refusal'
+import { isAwaitingRetry, refresh, retryRefused } from '../utils/refusal'
 import { AuthService } from './auth.service'
 import { FeedService } from './feed.service'
 
@@ -78,7 +78,8 @@ export class SelectionService {
 
   /** Undefined while loading, null for a transaction the node does not have. */
   private readonly place = computed(() => {
-    if (this.tx.status() === 'loading' || isRefused(this.tx)) return undefined
+    if (this.tx.status() === 'loading' || isAwaitingRetry(this.tx))
+      return undefined
     const tx = this.tx.hasValue() ? this.tx.value() : null
     return tx && (tx.height ?? 'mempool')
   })
@@ -86,7 +87,7 @@ export class SelectionService {
   /** Undefined while loading. Equal by content, so a reload that finds nothing new leaves the camera alone. */
   private readonly heights = computed(
     () => {
-      if (this.address.status() === 'loading' || isRefused(this.address))
+      if (this.address.status() === 'loading' || isAwaitingRetry(this.address))
         return undefined
       return (this.address.hasValue() && this.address.value()?.heights) || []
     },

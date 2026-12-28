@@ -224,24 +224,31 @@ export function connectFeed(base = ''): Feed {
   let dropped = false
   let retryMs = 3000
   const open = () => {
-    source = new EventSource(`${base}/api/stream`)
-    source.onopen = () => {
+    const stream = new EventSource(`${base}/api/stream`)
+    source = stream
+    stream.onopen = () => {
       if (dropped) retrySnapshot()
       dropped = false
       retryMs = 3000
       setConnected(true)
     }
-    source.onerror = () => {
+    stream.onerror = () => {
       dropped = true
       setConnected(false)
-      // A non-200 answer closes an EventSource for good, and gives no reason: try again, more slowly each time.
-      if (source.readyState === EventSource.CLOSED && !closed) {
+      // EventSource conceals the HTTP status when it closes permanently.
+      if (stream.readyState === EventSource.CLOSED && !closed) {
+        void session(base).then(
+          ({ authenticated }) => {
+            if (source === stream && !authenticated) unauthorized()
+          },
+          () => {},
+        )
         setTimeout(() => closed || open(), retryMs)
         retryMs = Math.min(60_000, retryMs * 2)
       }
     }
     for (const event of EVENTS)
-      source.addEventListener(event, (e) => {
+      stream.addEventListener(event, (e) => {
         const data = JSON.parse((e as MessageEvent).data)
         if (state) setState(apply(state, event, data))
         for (const listener of listeners.get(event) ?? []) listener(data)

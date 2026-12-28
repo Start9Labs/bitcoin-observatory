@@ -53,7 +53,7 @@ A session is the cookie `obs_session`: `HttpOnly`, `SameSite=Strict`, `Path=/`, 
 
 ### Public mode
 
-With `OBS_PUBLIC` set there is no login: every route answers anyone, `Session.public` is true, and the password variables are ignored. Everything on the page is shown as the operator sees it. Each visitor, told apart by address, is limited in how many lookups and how many streams they may have, and is answered `429` with `{"error": "…"}` and `Retry-After` beyond that.
+With `OBS_PUBLIC` set there is no login: every route answers anyone, `Session.public` is true, and the password variables are ignored. Login and logout return `204` without changing cookies. Everything on the page is shown as the operator sees it. Each visitor, told apart by address, is limited in how many lookups and how many streams they may have, and is answered `429` with `{"error": "…"}` and `Retry-After` beyond that.
 
 ### Address lookup
 
@@ -145,13 +145,13 @@ At most 20 lookups may be running or waiting, and at most 5 at Fulcrum; beyond t
 
 A block's sizes, statistics and coinbase never change for one hash, so those of the last 32 blocks asked for are kept in memory; the header is fetched each time. The server does not ask for a block below the node's prune height, because btc-rpc-proxy can download a missing block from the network. Bitcoin reports no spent outputs for a mempool transaction, so its confirmed inputs are looked up in the unspent outputs.
 
-An address is decoded and its checksum verified before anything is sent; Fulcrum only ever receives a script hash. A lookup takes its turn in the shared queue but does not hold it while Fulcrum works. Lookups use one connection, one at a time, checked with a ping before each because Fulcrum closes an idle one. An answer may be 16 MB, and a lookup may take 30 seconds; one that runs out of time, or whose client hangs up, takes its connection with it. A result is kept for 10 seconds, so that a search and the detail after it are one lookup.
+An address is decoded and its checksum verified before anything is sent; Fulcrum only ever receives a script hash. A lookup takes its turn in the shared queue but does not hold it while Fulcrum works. Lookups use one connection, one at a time, checked with a ping before each because Fulcrum closes an idle one. An answer may be 16 MB, and a lookup may take 30 seconds; one that runs out of time, or whose client hangs up, takes its connection with it. A result is kept for 10 seconds, so that a search and the detail after it are one lookup. A cache hit at admission is free; misses draw on the budget before entering the shared queue.
 
 `Snapshot.indexer` is the name Fulcrum gives itself, checked every 60 seconds while a stream is open and every 15 while it cannot be reached.
 
 Past its history limit Fulcrum answers with an empty history and a wrong balance, not an error. An address with no confirmed history is therefore checked with `blockchain.scripthash.get_first_use`.
 
-In public mode a visitor is the last address in `X-Forwarded-For`, or the connection's own without one; an IPv6 visitor is a /64. Lookups draw on one budget, 30 a minute with 15 at once, and an address lookup costs five. A visitor may have 4 streams, and the server 2,000. Answers that reach neither the node nor Fulcrum are free, apart from a text search. Idle visitors are forgotten after about a minute.
+In public mode a visitor is the connection's IP address, except that the connection from `OBS_TRUSTED_PROXY` can identify a visitor by the last address in `X-Forwarded-For`. An IPv6 visitor is a /64. Searches and details draw on one budget, 30 units a minute with 15 at once: block and transaction lookups and text searches cost one, and an address lookup that misses the cache costs five. A visitor may have 4 streams, and the server 2,000. Idle visitors are forgotten after about a minute.
 
 The mempool report is built only when asked for and kept for 30 seconds, a failure for 5; requests that arrive during a build share it. It stays outside the lookup queue, because the list of transaction ids alone can be 11 MB. The server never asks for the verbose mempool: it picks 1,000 ids at random and fetches their entries 250 at a time. A node that will not give a block template leaves `nextBlock` null. With `OBS_DEBUG` set, each build logs how long the template, the id list and the entries took.
 
