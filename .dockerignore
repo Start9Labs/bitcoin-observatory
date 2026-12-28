@@ -1,0 +1,8 @@
+.git
+.github
+.claude
+**/node_modules
+**/target
+**/dist
+**/.angular
+CLAUDE.local.md

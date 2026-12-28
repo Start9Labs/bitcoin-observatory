@@ -1,0 +1,50 @@
+# Bitcoin Observatory
+
+A live view of your own Bitcoin node: a dashboard of its sync, peers, traffic, mempool and newest blocks, and a 3D scene of the network it knows and the whole chain it holds. Click a network, a halving era, a peer, a block or the mempool to see it in detail, or search for a block, transaction, peer or address.
+
+It reads one Bitcoin node over JSON-RPC and never writes to it: it cannot change the node's settings, spend from its wallets or send anything through it. With an Electrum server (electrs or Fulcrum) beside the node, it also looks up Bitcoin addresses.
+
+It is one static binary and a folder of web files, published as the image `ghcr.io/start9labs/bitcoin-observatory` for x86_64 and aarch64. Each release also carries both as a tarball.
+
+- **StartOS:** [bitcoin-observatory-startos](https://github.com/Start9Labs/bitcoin-observatory-startos)
+
+## Run
+
+```sh
+docker run -d --name observatory -p 8080:8080 -v observatory:/data \
+  -e OBS_RPC_URL=http://bitcoin:8332 \
+  -e OBS_RPC_USER=observatory -e OBS_RPC_PASSWORD=… \
+  -e OBS_PASSWORD='a long password' \
+  ghcr.io/start9labs/bitcoin-observatory:latest
+```
+
+Open `http://127.0.0.1:8080` and log in with the password. The server speaks plain HTTP: put a reverse proxy in front of it for HTTPS, and have it forward `X-Forwarded-Proto`. Everything it keeps is in `/data`, which the user the container runs as must be able to write. Losing it costs the last day of charted history and signs everyone out; the rest is read again from the node.
+
+The node needs `server=1`. A pruned node works; block and transaction details then cover what the node still has, and a confirmed transaction is found by id only with `txindex=1`. The first time it connects, the server reads every block's header from the node to draw the chain, which takes a while and goes easy on the node.
+
+## Configuration
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `OBS_RPC_URL` | The node's JSON-RPC address, plain `http://`, such as `http://bitcoin:8332` | none: the page waits for a node |
+| `OBS_RPC_COOKIE_FILE` | Path to the node's RPC cookie file, read again whenever the node refuses it | |
+| `OBS_RPC_USER`, `OBS_RPC_PASSWORD` | RPC credentials, used when no cookie file is given | |
+| `OBS_PASSWORD_HASH` | The login password as an Argon2id hash, as `observatory hash-password` prints it | |
+| `OBS_PASSWORD` | The login password itself, hashed as the server starts; ignored when `OBS_PASSWORD_HASH` is set | |
+| `OBS_ELECTRUM_ADDR` | An Electrum server for address lookup, as `host:port`, plaintext TCP | off |
+| `OBS_LISTEN` | Address and port to serve on | `[::]:8080` |
+| `OBS_DATA_DIR` | Where the server keeps its files | `/data` |
+| `OBS_WEB_DIR` | The built web app | `/web` |
+| `OBS_PASSWORD_HELP` | Shown on the login page while no password is set: how to set one on this platform | |
+| `OBS_ADDRESS_LOOKUP_HELP` | Shown when an address is searched for with address lookup off: how to turn it on | |
+| `OBS_DEBUG` | Any value logs how long the heavier node calls take | |
+
+With neither password variable set, nobody can log in.
+
+## Develop
+
+See [AGENTS.md](AGENTS.md).
+
+## License
+
+[MIT](LICENSE)

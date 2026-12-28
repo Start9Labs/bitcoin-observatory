@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.angular/
+target/
+CLAUDE.local.md
+*.log
+.DS_Store
