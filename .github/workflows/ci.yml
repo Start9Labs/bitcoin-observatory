@@ -52,7 +52,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/start9labs/bitcoin-observatory
+          images: ghcr.io/start9labs/start9-bitcoin-ui
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
@@ -76,9 +76,9 @@ jobs:
       - name: Pack the binary and web files for each architecture
         run: |
           for arch in amd64 arm64; do
-            docker buildx build . --platform "linux/$arch" --output "type=local,dest=out/bitcoin-observatory-$arch"
-            tar -C out -czf "bitcoin-observatory-${GITHUB_REF_NAME}-linux-$arch.tar.gz" "bitcoin-observatory-$arch"
+            docker buildx build . --platform "linux/$arch" --output "type=local,dest=out/start9-bitcoin-ui-$arch"
+            tar -C out -czf "start9-bitcoin-ui-${GITHUB_REF_NAME}-linux-$arch.tar.gz" "start9-bitcoin-ui-$arch"
           done
-      - run: gh release create "$GITHUB_REF_NAME" --generate-notes bitcoin-observatory-*.tar.gz
+      - run: gh release create "$GITHUB_REF_NAME" --generate-notes start9-bitcoin-ui-*.tar.gz
         env:
           GH_TOKEN: ${{ github.token }}

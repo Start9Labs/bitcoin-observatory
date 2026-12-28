@@ -1,7 +1,7 @@
 import { DecimalPipe, PercentPipe } from '@angular/common'
 import { Component, computed, inject, input, resource } from '@angular/core'
-import type { Network, Peer } from '@observatory/scene/api'
-import { networkDetail } from '@observatory/scene/feed'
+import type { Network, Peer } from '@bitcoin-ui/scene/api'
+import { networkDetail } from '@bitcoin-ui/scene/feed'
 import { TuiLink, TuiLoader } from '@taiga-ui/core'
 import { TuiList } from '@taiga-ui/layout'
 

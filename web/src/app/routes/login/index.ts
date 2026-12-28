@@ -1,7 +1,7 @@
 import { Component, ElementRef, inject, signal, viewChild } from '@angular/core'
 import { FormsModule } from '@angular/forms'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
-import { login } from '@observatory/scene/feed'
+import { login } from '@bitcoin-ui/scene/feed'
 import { TuiAutoFocus } from '@taiga-ui/cdk'
 import { TuiButton, TuiError, TuiIcon, TuiInput } from '@taiga-ui/core'
 import { TuiButtonLoading, TuiPassword } from '@taiga-ui/kit'
@@ -13,10 +13,10 @@ import { AuthService } from '../../services/auth.service'
     <img alt="" class="nebula" src="logo.svg" />
     <hgroup>
       <img alt="" src="logo.svg" />
-      <h1>Bitcoin Observatory</h1>
+      <h1>Start9 Bitcoin UI</h1>
     </hgroup>
     @if (!auth.session()) {
-      <p>The Observatory is not answering</p>
+      <p>Start9 Bitcoin UI is not answering</p>
       <button
         appearance="secondary-grayscale"
         size="m"
@@ -182,7 +182,7 @@ export default class Login {
         {
           wrong: 'Wrong password',
           throttled: 'Too many attempts. Wait a while, then try again',
-          unreachable: 'The Observatory is not answering',
+          unreachable: 'Start9 Bitcoin UI is not answering',
         }[result],
       )
       this.field()?.nativeElement.select()

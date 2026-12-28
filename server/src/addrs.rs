@@ -129,7 +129,7 @@ impl AddrBook {
 
     fn pack(&self) -> Bytes {
         let mut out = Vec::with_capacity(16 + self.records.len() * 24);
-        out.extend(b"OBSA\x01\0\0\0");
+        out.extend(b"BUIA\x01\0\0\0");
         out.extend((self.records.len() as u32).to_le_bytes());
         out.extend(self.version.to_le_bytes());
         for record in &self.records {
@@ -330,7 +330,7 @@ mod tests {
             ],
             0,
         );
-        let mut expected = b"OBSA\x01\0\0\0\x04\0\0\0\x07\0\0\0".to_vec();
+        let mut expected = b"BUIA\x01\0\0\0\x04\0\0\0\x07\0\0\0".to_vec();
         expected.extend([0, 0, 0x34, 0x12, 4, 3, 2, 1, 203, 0, 113, 9]);
         expected.extend([0; 12]);
         expected.extend([1, 0, 0x8d, 0x20, 4, 3, 2, 1, 0x20, 1, 0x0d, 0xb8]);

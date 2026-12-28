@@ -1,6 +1,6 @@
 # Security Policy
 
-This policy covers the Bitcoin Observatory application in this repository. A vulnerability in
+This policy covers the Start9 Bitcoin UI application in this repository. A vulnerability in
 Bitcoin itself belongs with its own project.
 
 ## Reporting a vulnerability

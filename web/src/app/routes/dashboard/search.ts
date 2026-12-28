@@ -11,8 +11,8 @@ import {
   viewChild,
 } from '@angular/core'
 import { FormsModule } from '@angular/forms'
-import type { SearchResponse, SearchResult } from '@observatory/scene/api'
-import { search } from '@observatory/scene/feed'
+import type { SearchResponse, SearchResult } from '@bitcoin-ui/scene/api'
+import { search } from '@bitcoin-ui/scene/feed'
 import {
   TUI_BREAKPOINT,
   TuiDataList,

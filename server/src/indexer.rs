@@ -121,7 +121,7 @@ impl Connection {
             broken: false,
         };
         let (name, _): (String, String) = connection
-            .call("server.version", json!(["bitcoin-observatory", "1.4"]))
+            .call("server.version", json!(["bitcoin-ui", "1.4"]))
             .await?;
         Ok((connection, name))
     }
@@ -302,7 +302,11 @@ fn detail(
 }
 
 /// Cache hits at admission are free. A miss spends budget before it can queue.
-pub async fn look_up(app: &App, visitor: IpAddr, address: &Address) -> IndexerResult<AddressDetail> {
+pub async fn look_up(
+    app: &App,
+    visitor: IpAddr,
+    address: &Address,
+) -> IndexerResult<AddressDetail> {
     let indexer = app
         .indexer
         .as_ref()
@@ -312,7 +316,10 @@ pub async fn look_up(app: &App, visitor: IpAddr, address: &Address) -> IndexerRe
     }
     app.charge(visitor, limits::ADDRESS_LOOKUP)?;
     app.paced(async {}).await?;
-    let _place = indexer.room.try_acquire().map_err(|_| LookupRefusal::Busy)?;
+    let _place = indexer
+        .room
+        .try_acquire()
+        .map_err(|_| LookupRefusal::Busy)?;
     indexer.look_up(app, address).await
 }
 

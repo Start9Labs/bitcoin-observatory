@@ -8,8 +8,8 @@ import {
   signal,
   untracked,
 } from '@angular/core'
-import type { Pick } from '@observatory/scene/contract'
-import { addressDetail, mempoolDetail, txDetail } from '@observatory/scene/feed'
+import type { Pick } from '@bitcoin-ui/scene/contract'
+import { addressDetail, mempoolDetail, txDetail } from '@bitcoin-ui/scene/feed'
 
 import { isAwaitingRetry, refresh, retryRefused } from '../utils/refusal'
 import { AuthService } from './auth.service'

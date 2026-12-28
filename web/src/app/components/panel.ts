@@ -117,6 +117,6 @@ export class Panel {
   }
 
   private get key() {
-    return `observatory/${this.label()}`
+    return `bitcoin-ui/${this.label()}`
   }
 }

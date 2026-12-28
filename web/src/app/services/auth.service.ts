@@ -1,7 +1,7 @@
 import { inject, Service, signal } from '@angular/core'
 import { Router } from '@angular/router'
-import type { Session } from '@observatory/scene/api'
-import { logout, session } from '@observatory/scene/feed'
+import type { Session } from '@bitcoin-ui/scene/api'
+import { logout, session } from '@bitcoin-ui/scene/feed'
 import { TuiNotificationService } from '@taiga-ui/core'
 
 import { statusOf } from '../utils/refusal'
@@ -18,7 +18,7 @@ export class AuthService {
     this.session.set(await session().catch(() => this.session()))
   }
 
-  /** Matches the routes again, which picks the login page or the observatory. */
+  /** Matches the routes again, which picks the login page or the dashboard. */
   async enter() {
     await this.load()
     await this.navigate()
@@ -51,7 +51,7 @@ export class AuthService {
       await logout()
     } catch {
       this.notifications
-        .open('The Observatory is not answering', {
+        .open('Start9 Bitcoin UI is not answering', {
           label: 'Not logged out',
           appearance: 'negative',
         })

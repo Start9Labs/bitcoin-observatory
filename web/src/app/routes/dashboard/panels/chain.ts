@@ -1,6 +1,6 @@
 import { DecimalPipe, PercentPipe } from '@angular/common'
 import { Component, inject } from '@angular/core'
-import { EPOCH_BLOCKS, HALVING_BLOCKS } from '@observatory/scene/api'
+import { EPOCH_BLOCKS, HALVING_BLOCKS } from '@bitcoin-ui/scene/api'
 import { TuiIcon, TuiTitle } from '@taiga-ui/core'
 import { TuiProgress } from '@taiga-ui/kit'
 import { TuiList } from '@taiga-ui/layout'

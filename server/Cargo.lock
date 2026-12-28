@@ -107,6 +107,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32637268377fc7b10a8c6d51de3e7fba1ce5dd371a96e342b34e6078db558e7f"
 
 [[package]]
+name = "bitcoin-ui"
+version = "1.0.0"
+dependencies = [
+ "argon2",
+ "axum",
+ "base64",
+ "bech32",
+ "bs58",
+ "crc32fast",
+ "flate2",
+ "futures-util",
+ "getrandom",
+ "hmac",
+ "http-body-util",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tower",
+ "tower-http",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -460,30 +484,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys",
-]
-
-[[package]]
-name = "observatory"
-version = "1.0.0"
-dependencies = [
- "argon2",
- "axum",
- "base64",
- "bech32",
- "bs58",
- "crc32fast",
- "flate2",
- "futures-util",
- "getrandom",
- "hmac",
- "http-body-util",
- "hyper-util",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tower",
- "tower-http",
 ]
 
 [[package]]

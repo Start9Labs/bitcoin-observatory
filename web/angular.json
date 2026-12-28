@@ -3,7 +3,7 @@
   "version": 1,
   "cli": { "analytics": false },
   "projects": {
-    "observatory": {
+    "bitcoin-ui": {
       "projectType": "application",
       "root": "",
       "sourceRoot": "src",
@@ -12,7 +12,7 @@
         "build": {
           "builder": "@angular/build:application",
           "options": {
-            "outputPath": "dist/observatory",
+            "outputPath": "dist/bitcoin-ui",
             "index": "src/index.html",
             "browser": "src/main.ts",
             "tsConfig": "tsconfig.json",
@@ -66,8 +66,8 @@
             "prebundle": { "exclude": ["three"] }
           },
           "configurations": {
-            "production": { "buildTarget": "observatory:build:production" },
-            "development": { "buildTarget": "observatory:build:development" }
+            "production": { "buildTarget": "bitcoin-ui:build:production" },
+            "development": { "buildTarget": "bitcoin-ui:build:development" }
           },
           "defaultConfiguration": "development"
         }

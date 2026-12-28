@@ -1,6 +1,6 @@
 import { Component } from '@angular/core'
 import { RouterOutlet } from '@angular/router'
-import { BITCOIN_COLOR } from '@observatory/scene/contract'
+import { BITCOIN_COLOR } from '@bitcoin-ui/scene/contract'
 import { TuiRoot } from '@taiga-ui/core'
 
 @Component({

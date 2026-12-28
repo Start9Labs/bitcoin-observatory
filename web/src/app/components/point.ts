@@ -1,5 +1,5 @@
 import { DestroyRef, Directive, inject, input } from '@angular/core'
-import type { Pick } from '@observatory/scene/contract'
+import type { Pick } from '@bitcoin-ui/scene/contract'
 
 import { SelectionService } from '../services/selection.service'
 

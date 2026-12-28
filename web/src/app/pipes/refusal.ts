@@ -15,6 +15,6 @@ export class RefusalPipe implements PipeTransform {
       return error.message
     return status === 429
       ? 'Too many lookups for now. Trying again shortly'
-      : 'The Observatory is not answering'
+      : 'Start9 Bitcoin UI is not answering'
   }
 }

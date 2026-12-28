@@ -115,7 +115,7 @@ async fn build(rpc: &Rpc) -> RpcResult<MempoolDetail> {
             }
         }
     }
-    if std::env::var_os("OBS_DEBUG").is_some() {
+    if std::env::var_os("BITCOIN_UI_DEBUG").is_some() {
         eprintln!(
             "mempool: template {template_took:.0?}, {listed} txids {list_took:.0?}, {} entries {:.0?}",
             sample.len(),

@@ -282,7 +282,7 @@ export interface Session {
   authenticated: boolean
   /** False until whoever runs the server has set a password: nobody can log in. */
   passwordSet: boolean
-  /** How to set one on this platform, where the server was told (`OBS_PASSWORD_HELP`). */
+  /** How to set one on this platform, where the server was told (`BITCOIN_UI_PASSWORD_HELP`). */
   passwordHelp: string | null
   /** The server is in public mode: there is no login, and everyone is `authenticated`. */
   public: boolean

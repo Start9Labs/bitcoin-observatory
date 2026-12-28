@@ -22,12 +22,12 @@ RUN set -eu; \
       *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     rustup target add "$target"; \
-    cargo build --release --locked --target "$target" --bin observatory; \
-    cp "target/$target/release/observatory" /observatory
+    cargo build --release --locked --target "$target" --bin bitcoin-ui; \
+    cp "target/$target/release/bitcoin-ui" /bitcoin-ui
 
 FROM scratch
-COPY --from=server /observatory /observatory
-COPY --from=web /app/web/dist/observatory/browser /web
+COPY --from=server /bitcoin-ui /bitcoin-ui
+COPY --from=web /app/web/dist/bitcoin-ui/browser /web
 VOLUME /data
 EXPOSE 8080
-ENTRYPOINT ["/observatory"]
+ENTRYPOINT ["/bitcoin-ui"]

@@ -65,11 +65,11 @@ impl Auth {
             ("", "") => None,
             ("", password) => Some(
                 hash_with(password, &salt(&key))
-                    .map_err(|e| io::Error::other(format!("OBS_PASSWORD: {e}")))?,
+                    .map_err(|e| io::Error::other(format!("BITCOIN_UI_PASSWORD: {e}")))?,
             ),
             (hash, _) => Some(
                 PasswordHashString::new(hash)
-                    .map_err(|e| io::Error::other(format!("OBS_PASSWORD_HASH: {e}")))?,
+                    .map_err(|e| io::Error::other(format!("BITCOIN_UI_PASSWORD_HASH: {e}")))?,
             ),
         };
         Ok(Self {
@@ -121,7 +121,7 @@ impl Auth {
             .iter()
             .filter_map(|cookies| cookies.to_str().ok())
             .flat_map(|cookies| cookies.split(';'))
-            .filter_map(|cookie| cookie.trim().strip_prefix("obs_session="))
+            .filter_map(|cookie| cookie.trim().strip_prefix("bitcoin_ui_session="))
             .any(|session| self.accepts(session).is_some())
     }
 
@@ -141,7 +141,7 @@ pub fn cookie(session: Option<&str>, request: &HeaderMap) -> String {
         .get("x-forwarded-proto")
         .is_some_and(|proto| proto.as_bytes().eq_ignore_ascii_case(b"https"));
     format!(
-        "obs_session={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{}",
+        "bitcoin_ui_session={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{}",
         session.unwrap_or_default(),
         session.map_or(0, |_| SESSION_SECONDS),
         if https { "; Secure" } else { "" },
@@ -193,7 +193,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn sessions_are_bound_to_key_password_and_time() {
-        let file = std::env::temp_dir().join(format!("observatory-key-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("bitcoin-ui-key-{}", std::process::id()));
         let hash = hash_password("correct horse").unwrap();
         assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
         assert_ne!(hash, hash_password("correct horse").unwrap());
@@ -202,7 +202,9 @@ mod tests {
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         let session = auth.login("correct horse").await.unwrap();
-        let mine = with_cookie(&format!("obs_session=other; a=b; obs_session={session}"));
+        let mine = with_cookie(&format!(
+            "bitcoin_ui_session=other; a=b; bitcoin_ui_session={session}"
+        ));
         assert!(auth.is_authenticated(&mine));
         assert!(Auth::new(&hash, "", &file).unwrap().is_authenticated(&mine));
 
@@ -238,7 +240,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn wrong_guesses_run_out_and_come_back() {
-        let file = std::env::temp_dir().join(format!("observatory-guess-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("bitcoin-ui-guess-{}", std::process::id()));
         let auth = Auth::new(&hash_password("right").unwrap(), "", &file).unwrap();
         std::fs::remove_file(&file).unwrap();
         for _ in 0..10 {
@@ -256,11 +258,11 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_password_in_the_clear_keeps_its_sessions() {
-        let file = std::env::temp_dir().join(format!("observatory-clear-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("bitcoin-ui-clear-{}", std::process::id()));
         let auth = Auth::new("", "correct horse", &file).unwrap();
         assert_eq!(auth.login("wrong").await, Err(Refusal::Wrong));
         let session = auth.login("correct horse").await.unwrap();
-        let mine = with_cookie(&format!("obs_session={session}"));
+        let mine = with_cookie(&format!("bitcoin_ui_session={session}"));
         let accepts = |hash: &str, password: &str| {
             let auth = Auth::new(hash, password, &file).unwrap();
             auth.is_authenticated(&mine)
@@ -285,7 +287,7 @@ mod tests {
         let forwarded = |proto: &str| {
             HeaderMap::from_iter([("x-forwarded-proto".parse().unwrap(), proto.parse().unwrap())])
         };
-        let plain = "obs_session=v; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000";
+        let plain = "bitcoin_ui_session=v; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000";
         assert_eq!(cookie(Some("v"), &HeaderMap::new()), plain);
         assert_eq!(cookie(Some("v"), &forwarded("http")), plain);
         assert_eq!(
@@ -294,7 +296,7 @@ mod tests {
         );
         assert_eq!(
             cookie(None, &HeaderMap::new()),
-            "obs_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+            "bitcoin_ui_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
         );
     }
 }

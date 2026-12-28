@@ -1,6 +1,6 @@
 import { DecimalPipe } from '@angular/common'
 import { Component, computed, inject, signal } from '@angular/core'
-import type { Network, Peer } from '@observatory/scene/api'
+import type { Network, Peer } from '@bitcoin-ui/scene/api'
 import {
   TuiSortDirection,
   TuiTable,

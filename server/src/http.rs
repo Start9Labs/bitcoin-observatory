@@ -316,7 +316,10 @@ async fn transaction(
         return not_found().await;
     }
     let txid = txid.to_lowercase();
-    match app.node_lookup(visitor, detail::transaction(&app, &txid)).await {
+    match app
+        .node_lookup(visitor, detail::transaction(&app, &txid))
+        .await
+    {
         Ok(lookup) => found(lookup).await,
         Err(refusal) => lookup_refused(refusal),
     }

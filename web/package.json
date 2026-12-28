@@ -1,5 +1,5 @@
 {
-  "name": "@observatory/web",
+  "name": "@bitcoin-ui/web",
   "private": true,
   "license": "MIT",
   "scripts": {

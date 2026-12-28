@@ -7,7 +7,7 @@ export const routes: Routes = [
   {
     path: '',
     canMatch: [() => !!inject(AuthService).session()?.authenticated],
-    loadComponent: () => import('./routes/observatory'),
+    loadComponent: () => import('./routes/dashboard'),
   },
   { path: '', loadComponent: () => import('./routes/login') },
   { path: '**', redirectTo: '' },

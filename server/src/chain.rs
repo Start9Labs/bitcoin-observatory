@@ -127,7 +127,7 @@ impl ChainCache {
             .get(start..end)
             .filter(|times| !times.is_empty())?;
         let mut out = Vec::with_capacity(16 + times.len() * RECORD_BYTES);
-        out.extend(b"OBSC\x01\0\0\0");
+        out.extend(b"BUIC\x01\0\0\0");
         out.extend((start as u32).to_le_bytes());
         out.extend((times.len() as u32).to_le_bytes());
         out.extend(times.iter().flat_map(|time| time.to_le_bytes()));
@@ -416,7 +416,7 @@ mod tests {
     #[test]
     fn packs_the_documented_layout() {
         let (bytes, settled) = cache(3).chunk(0).unwrap();
-        let mut expected = b"OBSC\x01\0\0\0\0\0\0\0\x03\0\0\0".to_vec();
+        let mut expected = b"BUIC\x01\0\0\0\0\0\0\0\x03\0\0\0".to_vec();
         for time in [1_000_000u32, 1_000_001, 1_000_002] {
             expected.extend(time.to_le_bytes());
         }
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn survives_a_restart_at_every_stage_of_a_reorg() {
-        let dir = std::env::temp_dir().join(format!("observatory-chain-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bitcoin-ui-chain-{}", std::process::id()));
         let reload = || Store::open(&dir).unwrap().1;
         let (mut store, empty) = Store::open(&dir).unwrap();
         assert_eq!(empty.state().height, -1);
