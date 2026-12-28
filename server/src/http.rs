@@ -2,23 +2,22 @@
 
 use std::{
     convert::Infallible,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::Path as FsPath,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 use axum::{
-    Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    Extension, Json, Router,
+    body::{Body, Bytes},
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, request::Parts},
     middleware::{self, Next},
-    response::{
-        IntoResponse, Response, Sse,
-        sse::{Event, KeepAlive},
-    },
+    response::{IntoResponse, Response},
     routing::{any, get, post},
 };
-use futures_util::{Stream, stream};
+use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::broadcast;
@@ -30,17 +29,23 @@ use tower_http::{
 use crate::{
     address::Address,
     api::{Epochs, Network, Session},
-    auth::{Refusal, cookie},
+    auth::{Auth, Refusal, cookie},
     detail,
     era::{self, EraError},
-    indexer, mempool, search,
-    state::{self, App, now_ms},
+    frames::{Frame, GZIP_HEADER, KEEPALIVE, Trailer},
+    indexer::{self, IndexerError},
+    mempool, search,
+    state::{App, LookupRefusal, now_ms},
 };
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(15);
 const LOGIN_BYTES: usize = 4096;
 
-pub fn router(app: Arc<App>, web_dir: &FsPath) -> Router {
+#[derive(Clone, Copy)]
+struct TrustedProxy(Option<IpAddr>);
+
+pub fn router(app: Arc<App>, web_dir: &FsPath, trusted_proxy: Option<IpAddr>) -> Router {
     let web = ServeDir::new(web_dir).fallback(ServeFile::new(web_dir.join("index.html")));
     let gated = Router::new()
         .route("/api/search", get(find))
@@ -60,13 +65,20 @@ pub fn router(app: Arc<App>, web_dir: &FsPath) -> Router {
         .route("/api", any(not_found))
         .route("/api/{*rest}", any(not_found))
         .layer(middleware::from_fn_with_state(app.clone(), require_session));
-    Router::new()
+    let doors = if app.is_public() {
+        Router::new()
+            .route("/api/login", post(StatusCode::NO_CONTENT))
+            .route("/api/logout", post(StatusCode::NO_CONTENT))
+    } else {
+        Router::new()
+            .route(
+                "/api/login",
+                post(login).layer(DefaultBodyLimit::max(LOGIN_BYTES)),
+            )
+            .route("/api/logout", post(logout))
+    };
+    doors
         .route("/api/session", get(session))
-        .route(
-            "/api/login",
-            post(login).layer(DefaultBodyLimit::max(LOGIN_BYTES)),
-        )
-        .route("/api/logout", post(logout))
         .route("/api/health", get(health))
         .merge(gated)
         .fallback_service(
@@ -75,6 +87,9 @@ pub fn router(app: Arc<App>, web_dir: &FsPath) -> Router {
                 .layer(middleware::from_fn(cache_web)),
         )
         .layer(CompressionLayer::new())
+        .layer(Extension(TrustedProxy(
+            trusted_proxy.map(|ip| ip.to_canonical()),
+        )))
         .with_state(app)
 }
 
@@ -83,11 +98,69 @@ async fn not_found() -> Response {
 }
 
 async fn require_session(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
-    if app.auth.is_authenticated(request.headers()) {
+    if is_authenticated(&app, request.headers()) {
         next.run(request).await
     } else {
         refuse(StatusCode::UNAUTHORIZED, "unauthorized")
     }
+}
+
+fn is_authenticated(app: &App, headers: &HeaderMap) -> bool {
+    app.auth
+        .as_ref()
+        .is_none_or(|auth| auth.is_authenticated(headers))
+}
+
+/// Only the configured proxy may supply a forwarded visitor address.
+struct Visitor(IpAddr);
+
+impl<S: Sync> FromRequestParts<S> for Visitor {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        let connected = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|info| info.0.ip().to_canonical());
+        let trusted = parts
+            .extensions
+            .get::<TrustedProxy>()
+            .and_then(|proxy| proxy.0);
+        let forwarded = connected
+            .filter(|address| Some(*address) == trusted)
+            .and_then(|_| forwarded_for(&parts.headers));
+        Ok(Self(
+            forwarded
+                .or(connected)
+                .unwrap_or(Ipv4Addr::UNSPECIFIED.into()),
+        ))
+    }
+}
+
+fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
+    let value = headers.get_all("x-forwarded-for").iter().next_back()?;
+    let address = value.to_str().ok()?.rsplit(',').next()?.trim();
+    address
+        .trim_matches(['[', ']'])
+        .parse()
+        .or_else(|_| address.parse().map(|address: SocketAddr| address.ip()))
+        .ok()
+}
+
+fn lookup_refused(refusal: LookupRefusal) -> Response {
+    let status = match refusal {
+        LookupRefusal::Busy => StatusCode::SERVICE_UNAVAILABLE,
+        LookupRefusal::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
+    };
+    refuse_for(status, &refusal.to_string(), refusal.retry_after())
+}
+
+fn refuse_for(status: StatusCode, error: &str, retry_after: u64) -> Response {
+    let mut response = refuse(status, error);
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, retry_after.into());
+    response
 }
 
 fn refuse(status: StatusCode, error: &str) -> Response {
@@ -95,14 +168,13 @@ fn refuse(status: StatusCode, error: &str) -> Response {
 }
 
 async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let password_set = app.auth.as_ref().is_some_and(Auth::password_set);
+    let help = app.help.password.clone();
     no_store(Session {
-        authenticated: app.auth.is_authenticated(&headers),
-        password_set: app.auth.password_set(),
-        password_help: app
-            .help
-            .password
-            .clone()
-            .filter(|_| !app.auth.password_set()),
+        authenticated: is_authenticated(&app, &headers),
+        password_set,
+        password_help: help.filter(|_| !password_set && !app.is_public()),
+        public: app.is_public(),
     })
 }
 
@@ -116,7 +188,8 @@ async fn login(
     headers: HeaderMap,
     Json(login): Json<Login>,
 ) -> Response {
-    match app.auth.login(&login.password).await {
+    let auth = app.auth.as_ref().expect("login handler is private-only");
+    match auth.login(&login.password).await {
         Ok(session) => set_cookie(cookie(Some(&session), &headers)),
         Err(Refusal::Wrong) => refuse(StatusCode::UNAUTHORIZED, "wrong password"),
         Err(Refusal::Throttled) => refuse(StatusCode::TOO_MANY_REQUESTS, "too many attempts"),
@@ -141,8 +214,15 @@ struct Find {
     q: String,
 }
 
-async fn find(State(app): State<Arc<App>>, Query(find): Query<Find>) -> Response {
-    no_store(search::search(&app, &find.q).await)
+async fn find(
+    State(app): State<Arc<App>>,
+    Visitor(visitor): Visitor,
+    Query(find): Query<Find>,
+) -> Response {
+    match search::search(&app, visitor, &find.q).await {
+        Ok(answer) => no_store(answer),
+        Err(refusal) => lookup_refused(refusal),
+    }
 }
 
 fn no_store(body: impl serde::Serialize) -> Response {
@@ -163,8 +243,43 @@ async fn snapshot(State(app): State<Arc<App>>) -> Response {
     no_store(snapshot)
 }
 
-async fn addrs(State(app): State<Arc<App>>) -> Response {
-    binary(app.addrs.read().unwrap().pack(), "no-cache")
+async fn addrs(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let [plain, gzipped] = app.addrs.read().unwrap().packed().clone();
+    let gzip = takes_gzip(&headers);
+    let body = if gzip { gzipped } else { plain };
+    encoded(binary(body, "no-cache"), gzip)
+}
+
+fn takes_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|accepted| accepted.to_str().ok())
+        .flat_map(|accepted| accepted.split(','))
+        .filter_map(|coding| {
+            let (name, weight) = coding.split_once(';').unwrap_or((coding, "q=1"));
+            let name = name.trim();
+            let gzip = name.eq_ignore_ascii_case("gzip") || name.eq_ignore_ascii_case("x-gzip");
+            if !gzip && !name.eq_ignore_ascii_case("identity") {
+                return None;
+            }
+            let (parameter, value) = weight.trim().split_once('=')?;
+            let quality: f32 = value.parse().ok()?;
+            (parameter.eq_ignore_ascii_case("q") && quality > 0.0 && quality <= 1.0)
+                .then_some((quality, gzip))
+        })
+        .max_by(|(a, gzip_a), (b, gzip_b)| a.total_cmp(b).then(gzip_a.cmp(gzip_b)))
+        .is_some_and(|(_, gzip)| gzip)
+}
+
+/// Labels a response that is already in the encoding its client takes.
+fn encoded(mut response: Response, gzip: bool) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    if gzip {
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    response
 }
 
 async fn addr(State(app): State<Arc<App>>, Path(index): Path<String>) -> Response {
@@ -178,27 +293,48 @@ async fn addr(State(app): State<Arc<App>>, Path(index): Path<String>) -> Respons
     }
 }
 
-async fn block(State(app): State<Arc<App>>, Path(height): Path<String>) -> Response {
-    match search::parse_height(&height) {
-        Some(height) => found(app.paced(detail::block(&app, height)).await).await,
-        None => not_found().await,
+async fn block(
+    State(app): State<Arc<App>>,
+    Visitor(visitor): Visitor,
+    Path(height): Path<String>,
+) -> Response {
+    let Some(height) = search::parse_height(&height) else {
+        return not_found().await;
+    };
+    match app.node_lookup(visitor, detail::block(&app, height)).await {
+        Ok(lookup) => found(lookup).await,
+        Err(refusal) => lookup_refused(refusal),
     }
 }
 
-async fn transaction(State(app): State<Arc<App>>, Path(txid): Path<String>) -> Response {
+async fn transaction(
+    State(app): State<Arc<App>>,
+    Visitor(visitor): Visitor,
+    Path(txid): Path<String>,
+) -> Response {
     if !search::is_hash(&txid) {
         return not_found().await;
     }
     let txid = txid.to_lowercase();
-    found(app.paced(detail::transaction(&app, &txid)).await).await
+    match app.node_lookup(visitor, detail::transaction(&app, &txid)).await {
+        Ok(lookup) => found(lookup).await,
+        Err(refusal) => lookup_refused(refusal),
+    }
 }
 
-async fn address(State(app): State<Arc<App>>, Path(address): Path<String>) -> Response {
+async fn address(
+    State(app): State<Arc<App>>,
+    Visitor(visitor): Visitor,
+    Path(address): Path<String>,
+) -> Response {
     let address = Address::parse(&address).filter(|address| address.is_on(&app.chain_name()));
     let Some(address) = address else {
         return not_found().await;
     };
-    found(indexer::look_up(&app, &address).await.map(Some)).await
+    match indexer::look_up(&app, visitor, &address).await {
+        Err(IndexerError::Admission(refusal)) => lookup_refused(refusal),
+        lookup => found(lookup.map(Some)).await,
+    }
 }
 
 async fn mempool_detail(State(app): State<Arc<App>>) -> Response {
@@ -262,50 +398,89 @@ async fn epochs(State(app): State<Arc<App>>) -> Response {
 
 struct Watcher {
     app: Arc<App>,
-    events: broadcast::Receiver<state::Event>,
+    /// Whose limit in public mode the stream counts against.
+    visitor: Option<IpAddr>,
+    events: broadcast::Receiver<Arc<Frame>>,
     stop: tokio::sync::watch::Receiver<bool>,
+    /// What a gzipped stream has sent so far.
+    trailer: Option<Trailer>,
 }
 
 impl Drop for Watcher {
     fn drop(&mut self) {
         self.app.watchers.fetch_sub(1, Ordering::Relaxed);
+        if let Some(visitor) = self.visitor {
+            self.app.limits.close_stream(visitor);
+        }
     }
 }
 
-async fn stream(State(app): State<Arc<App>>) -> Response {
+async fn stream(
+    State(app): State<Arc<App>>,
+    Visitor(address): Visitor,
+    headers: HeaderMap,
+) -> Response {
+    let visitor = app.is_public().then_some(address);
+    if visitor.is_some_and(|visitor| !app.limits.open_stream(visitor)) {
+        return refuse_for(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many pages are open. Close one, or try again in a minute.",
+            60,
+        );
+    }
+    let gzip = takes_gzip(&headers);
     let watcher = Watcher {
+        visitor,
         events: app.events.subscribe(),
         stop: app.stop.subscribe(),
+        trailer: gzip.then(Trailer::default),
         app,
     };
     watcher.app.watchers.fetch_add(1, Ordering::Relaxed);
     watcher.app.wake.notify_one();
-    (
-        [(header::CACHE_CONTROL, "no-store")],
-        Sse::new(events(watcher)).keep_alive(
-            KeepAlive::new()
-                .interval(Duration::from_secs(15))
-                .text("keepalive"),
-        ),
-    )
-        .into_response()
+    let header = gzip.then(|| Ok(Bytes::from_static(GZIP_HEADER)));
+    let body = stream::iter(header).chain(frames(watcher));
+    let response = (
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-store"),
+            // Tells nginx to pass each event on at once.
+            (HeaderName::from_static("x-accel-buffering"), "no"),
+        ],
+        Body::from_stream(body),
+    );
+    encoded(response.into_response(), gzip)
 }
 
 /// Ends when the client falls behind, so that it reconnects and reloads the snapshot.
-fn events(watcher: Watcher) -> impl Stream<Item = Result<Event, Infallible>> {
-    stream::unfold(watcher, |mut watcher| async {
-        let event = tokio::select! {
+fn frames(watcher: Watcher) -> impl Stream<Item = Result<Bytes, Infallible>> {
+    stream::unfold(Some(watcher), |watcher| async {
+        let mut watcher = watcher?;
+        let frame = tokio::select! {
             _ = watcher.stop.wait_for(|stop| *stop) => None,
-            event = watcher.events.recv() => event.ok(),
-        }?;
-        let event = Event::default().event(event.name).data(event.data);
-        Some((Ok(event), watcher))
+            event = tokio::time::timeout(KEEPALIVE_EVERY, watcher.events.recv()) => match event {
+                Ok(event) => event.ok(),
+                Err(_) => Some(Arc::new(KEEPALIVE.clone())),
+            },
+        };
+        let Some(frame) = frame else {
+            return Some((Ok(watcher.trailer.take()?.finish()), None));
+        };
+        let bytes = match &mut watcher.trailer {
+            Some(trailer) => {
+                trailer.add(&frame);
+                frame.deflated.clone()
+            }
+            None => frame.plain.clone(),
+        };
+        Some((Ok(bytes), Some(watcher)))
     })
 }
 
 async fn cache_web(request: Request, next: Next) -> Response {
     let hashed = is_hashed(request.uri().path());
     let mut response = next.run(request).await;
+    let status = response.status();
     let headers = response.headers_mut();
     let html = headers
         .get(header::CONTENT_TYPE)
@@ -314,27 +489,52 @@ async fn cache_web(request: Request, next: Next) -> Response {
         // An image build can give every version's index.html one modification time.
         headers.remove(header::LAST_MODIFIED);
     }
+    let immutable = hashed && !html && (status.is_success() || status == StatusCode::NOT_MODIFIED);
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static(if hashed && !html {
-            IMMUTABLE
-        } else {
-            "no-cache"
-        }),
+        HeaderValue::from_static(if immutable { IMMUTABLE } else { "no-cache" }),
     );
     response
 }
 
-/// Angular's output hashing: `main-5XHWQ2KD.js`.
+/// The build's output hashing: `main-5XHWQ2KD.js`, `chunk-B9nra8Jt.js`. A hash without a capital
+/// letter reads as a word, and its file is merely revalidated.
 fn is_hashed(path: &str) -> bool {
-    path.rsplit('/')
-        .next()
-        .and_then(|name| name.split_once('.')?.0.rsplit_once('-'))
-        .is_some_and(|(_, hash)| {
-            hash.len() == 8
-                && hash.bytes().any(|b| b.is_ascii_uppercase())
+    let name = path.rsplit('/').next().unwrap_or_default().as_bytes();
+    let stem = name.split(|b| *b == b'.').next().unwrap_or_default();
+    stem.len() < name.len()
+        && stem.split_last_chunk::<8>().is_some_and(|(before, hash)| {
+            before.last() == Some(&b'-')
+                && hash.iter().any(u8::is_ascii_uppercase)
                 && hash
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_the_configured_proxy_supplies_visitor_addresses() {
+        let proxy: IpAddr = "192.0.2.10".parse().unwrap();
+        let client: IpAddr = "198.51.100.10".parse().unwrap();
+        let forwarded: IpAddr = "198.51.100.11".parse().unwrap();
+        for (peer, trusted, expected) in [
+            (proxy, Some(proxy), forwarded),
+            (client, Some(proxy), client),
+            (proxy, None, proxy),
+        ] {
+            let request = axum::http::Request::builder()
+                .extension(ConnectInfo(SocketAddr::new(peer, 8080)))
+                .extension(TrustedProxy(trusted))
+                .header("x-forwarded-for", forwarded.to_string())
+                .body(Body::empty())
+                .unwrap();
+            let (mut parts, _) = request.into_parts();
+            let Visitor(address) = Visitor::from_request_parts(&mut parts, &()).await.unwrap();
+            assert_eq!(address, expected);
+        }
+    }
 }

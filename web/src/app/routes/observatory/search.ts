@@ -24,8 +24,10 @@ import {
 
 import { NetworkLabel } from '../../components/network'
 import { BtcPipe, ShortenPipe } from '../../pipes/format'
+import { RefusalPipe } from '../../pipes/refusal'
 import { AuthService } from '../../services/auth.service'
 import { SelectionService } from '../../services/selection.service'
+import { isAwaitingRetry, retryRefused } from '../../utils/refusal'
 import { isTyping } from '../../utils/typing'
 
 @Component({
@@ -140,8 +142,8 @@ import { isTyping } from '../../utils/typing'
           </tui-data-list>
         } @else {
           <p class="g-secondary">
-            @if (found.error()) {
-              Search is not answering
+            @if (found.error(); as error) {
+              {{ error | refusal }}
             } @else if (shown(); as response) {
               {{ response.note || 'Nothing found' }}
             } @else if (searchable(query())) {
@@ -168,6 +170,7 @@ import { isTyping } from '../../utils/typing'
   `,
   host: { '(document:keydown)': 'shortcut($event)' },
   imports: [
+    RefusalPipe,
     BtcPipe,
     DatePipe,
     DecimalPipe,
@@ -198,6 +201,8 @@ export class Search {
       this.searchable(this.settled.value()) ? this.settled.value() : undefined,
     loader: ({ params, abortSignal }) => this.search(params, abortSignal),
   })
+
+  protected readonly retry = retryRefused(this.found)
 
   /** The last answer stays up while the next one loads. */
   protected readonly shown = linkedSignal<
@@ -231,8 +236,10 @@ export class Search {
   protected async first() {
     const query = this.wanted()
     if (!this.searchable(query)) return
+    const settled = this.settled.value() === query
+    if (settled && isAwaitingRetry(this.found)) return
     const response =
-      this.settled.value() === query && this.found.hasValue()
+      settled && this.found.hasValue()
         ? this.found.value()
         : await this.search(query).catch(() => null)
     if (response?.results[0] && query === this.wanted())

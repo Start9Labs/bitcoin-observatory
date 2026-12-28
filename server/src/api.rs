@@ -424,6 +424,7 @@ pub struct Session {
     pub authenticated: bool,
     pub password_set: bool,
     pub password_help: Option<String>,
+    pub public: bool,
 }
 
 #[derive(Default, Serialize)]

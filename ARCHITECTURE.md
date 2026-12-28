@@ -25,16 +25,16 @@ Every JSON shape is a type in `scene/src/api.ts`, which also states the units.
 | `POST /api/login` | Body `{"password": "…"}`. `204` with the session cookie, `401` for a wrong password or when none is set, `429` after too many attempts. Needs no login |
 | `POST /api/logout` | `204`, clearing the cookie. Needs no login |
 | `GET /api/health` | `Health`. Needs no login |
-| `GET /api/search?q=` | `SearchResponse` (below) |
+| `GET /api/search?q=` | `SearchResponse` (below); `503` while too many lookups are waiting |
 | `GET /api/mempool` | `MempoolDetail`; `503` while the node cannot answer |
 | `GET /api/block/<height>` | `BlockDetail`, or `404`; `503` while the node cannot answer |
 | `GET /api/tx/<txid>` | `TxDetail`, or `404`; a confirmed transaction needs the node's transaction index. `503` while the node cannot answer |
 | `GET /api/peer/<id>` | `PeerDetail`, or `404` once the peer has gone |
 | `GET /api/era/<era>` | `EraDetail`, or `404` for an era that has not begun; `503` until the chain cache reaches it |
 | `GET /api/network/<network>` | `NetworkDetail` for a member of `NETWORKS`, or `404` |
-| `GET /api/address/<address>` | `AddressDetail` for a Bitcoin address, or `404` for text that is not one; `503` with `{"error": "…"}` when address lookup is off, the Electrum server cannot answer, or the address has more history than it will return |
+| `GET /api/address/<address>` | `AddressDetail` for a Bitcoin address, or `404` for text that is not one; `503` with `{"error": "…"}` when address lookup is off, Fulcrum cannot answer, or the address has more history than it will return |
 | `GET /api/snapshot` | `Snapshot`, the whole current state |
-| `GET /api/stream` | Server-sent events; each event's name is a key of `StreamEvents` and its `data` is that key's type as JSON. A comment line every 15 s keeps the connection open |
+| `GET /api/stream` | Server-sent events; each event's name is a key of `StreamEvents` and its `data` is that key's type as JSON. A comment line after 15 s without an event keeps the connection open |
 | `GET /api/addrs.bin` | Every address the node knows, packed (below) |
 | `GET /api/addr/<index>` | `AddrDetail` for record `<index>` of the current `addrs.bin` |
 | `GET /api/chain/<n>.bin` | Chunk `<n>` of the chain cache, packed (below) |
@@ -51,9 +51,13 @@ Every `/api` route but the four marked answers `401` without a valid session; th
 
 A session is the cookie `obs_session`: `HttpOnly`, `SameSite=Strict`, `Path=/`, 30 days, and `Secure` when the request arrived over HTTPS (`X-Forwarded-Proto: https`). It is stateless, signed with a key kept in the data directory and bound to the password hash, so sessions outlive a restart and end when the password changes.
 
+### Public mode
+
+With `OBS_PUBLIC` set there is no login: every route answers anyone, `Session.public` is true, and the password variables are ignored. Login and logout return `204` without changing cookies. Everything on the page is shown as the operator sees it. Each visitor, told apart by address, is limited in how many lookups and how many streams they may have, and is answered `429` with `{"error": "…"}` and `Retry-After` beyond that.
+
 ### Address lookup
 
-A node keeps no index of addresses, so a Bitcoin address is looked up through an Electrum server (electrs or Fulcrum) named in `OBS_ELECTRUM_ADDR` as `host:port`, plaintext TCP. Unset, address lookup is off, and a search for an address answers that it is off, followed by the text of `OBS_ADDRESS_LOOKUP_HELP`. The server speaks the Electrum protocol to it: the address becomes the hash of its script, which is subscribed to, asked for its history and balance, and unsubscribed from.
+A node keeps no index of addresses, so a Bitcoin address is looked up through Fulcrum, an Electrum server, named in `OBS_ELECTRUM_ADDR` as `host:port`, plaintext TCP. Unset, address lookup is off, and a search for an address answers that it is off, followed by the text of `OBS_ADDRESS_LOOKUP_HELP`. The server speaks the Electrum protocol to it: the address becomes the hash of its script, which is asked for its history and balance.
 
 ### Search
 
@@ -63,7 +67,7 @@ The query decides what is looked up:
 | --- | --- |
 | A whole number | The block at that height |
 | 64 hex digits | A block by hash, then a transaction by id: the mempool first, then the chain, which needs the node's transaction index. Without one, `note` says so |
-| A Bitcoin address | The address, through the Electrum server. With address lookup off, `note` says how to turn it on |
+| A Bitcoin address | The address, through Fulcrum. With address lookup off, `note` says how to turn it on |
 | Any other text of three characters or more | Connected peers by address or client, then known addresses by address, case-insensitively |
 
 ### `addrs.bin`
@@ -118,14 +122,18 @@ One binary, three background tasks and an HTTP server around one in-memory state
 | `addrs.rs` | The address book, `addrs.bin`, and the task that refreshes it |
 | `http.rs` | The API routes, the event stream, and the web app's files |
 | `auth.rs` | The password check, the session cookie, and the limit on wrong guesses |
-| `search.rs` | `/api/search`: blocks and transactions from the node, Bitcoin addresses from the Electrum server, peers and their addresses from memory |
+| `search.rs` | `/api/search`: blocks and transactions from the node, Bitcoin addresses from Fulcrum, peers and their addresses from memory |
 | `address.rs` | Bitcoin address decoding: the chains an address is valid on, its script type, and its script hash |
-| `indexer.rs` | Address lookup: the Electrum client, and the check that keeps `Snapshot.indexer` current |
+| `indexer.rs` | Address lookup: the Electrum protocol client that speaks to Fulcrum, and the check that keeps `Snapshot.indexer` current |
+| `frames.rs` | Server-sent events as bytes, plain and compressed, made once for every stream |
+| `limits.rs` | Public mode's limits on each visitor's lookups and streams |
 | `detail.rs` | `/api/block` and `/api/tx`: one block or transaction in full, from the node |
 | `mempool.rs` | `/api/mempool`: the mempool in depth, from a random sample and the node's block template |
 | `era.rs` | `/api/era`: one halving era in figures, counted from the chain cache |
 
 The poller writes each answer into the snapshot and emits the matching event. It publishes the node's validated tip on a channel, empty while the node cannot be used; the chain and address tasks wait on that channel. With no stream open the poller runs once a minute; opening a stream wakes it at once. A stream whose client falls behind is closed, so that the client reconnects and reloads the snapshot.
+
+An event is serialized and compressed once, and every stream sends the same bytes. A gzipped stream is one gzip member whose events are each compressed on their own, ending on a byte boundary, so that a stream can begin at any event and a browser sees each as it arrives.
 
 An unreachable or warming-up node is `connecting`. Refused credentials or a call unanswered for 30 seconds is `error`. An error answer to a single call leaves the connection up. The cookie file is read again after any 401 or failed connection. If a batch fails and the same calls succeed singly, batches stay off until the server restarts.
 
@@ -133,13 +141,17 @@ A session is its expiry time and an HMAC-SHA256 over that time and the password 
 
 A client's request reaches the node only as a height or 64 hex digits. Searches and the block and transaction details share one queue: one lookup at a time, at least 100 ms apart. Any other search text is matched against the peers and addresses in memory, and a peer's detail comes from the poller's last list.
 
+At most 20 lookups may be running or waiting, and at most 5 at Fulcrum; beyond that a lookup is answered `503` with `Retry-After`, so that nobody waits long for a queue to clear.
+
 A block's sizes, statistics and coinbase never change for one hash, so those of the last 32 blocks asked for are kept in memory; the header is fetched each time. The server does not ask for a block below the node's prune height, because btc-rpc-proxy can download a missing block from the network. Bitcoin reports no spent outputs for a mempool transaction, so its confirmed inputs are looked up in the unspent outputs.
 
-An address is decoded and its checksum verified before anything is sent; the Electrum server only ever receives a script hash. A lookup takes its turn in the shared queue but does not hold it while the Electrum server works. Lookups use one connection, one at a time, checked with a ping before each. The script is subscribed to first because electrs works out an unsubscribed script's whole status again for every call, and unsubscribed from afterwards so that it is not kept up to date at every block. An answer may be 16 MB, and a lookup may take 30 seconds. It runs to its end even if the client hangs up, and its result is kept for 10 seconds, so that a search and the detail after it are one lookup.
+An address is decoded and its checksum verified before anything is sent; Fulcrum only ever receives a script hash. A lookup takes its turn in the shared queue but does not hold it while Fulcrum works. Lookups use one connection, one at a time, checked with a ping before each because Fulcrum closes an idle one. An answer may be 16 MB, and a lookup may take 30 seconds; one that runs out of time, or whose client hangs up, takes its connection with it. A result is kept for 10 seconds, so that a search and the detail after it are one lookup. A cache hit at admission is free; misses draw on the budget before entering the shared queue.
 
-Electrs serves one request at a time and finishes a request whose client has gone. After a lookup runs out of time, or a ping goes unanswered for 10 seconds, the server is therefore marked busy: lookups are refused at once, and a new connection is tried every 15 seconds until one is answered. `Snapshot.indexer` keeps the server's name meanwhile, and is null only when the server refuses or drops the connection or has never answered.
+`Snapshot.indexer` is the name Fulcrum gives itself, checked every 60 seconds while a stream is open and every 15 while it cannot be reached.
 
-Past its history limit electrs answers with an error, but Fulcrum with an empty history and a wrong balance. An address with no confirmed history is therefore checked with Fulcrum's `blockchain.scripthash.get_first_use`, which electrs does not have.
+Past its history limit Fulcrum answers with an empty history and a wrong balance, not an error. An address with no confirmed history is therefore checked with `blockchain.scripthash.get_first_use`.
+
+In public mode a visitor is the connection's IP address, except that the connection from `OBS_TRUSTED_PROXY` can identify a visitor by the last address in `X-Forwarded-For`. An IPv6 visitor is a /64. Searches and details draw on one budget, 30 units a minute with 15 at once: block and transaction lookups and text searches cost one, and an address lookup that misses the cache costs five. A visitor may have 4 streams, and the server 2,000. Idle visitors are forgotten after about a minute.
 
 The mempool report is built only when asked for and kept for 30 seconds, a failure for 5; requests that arrive during a build share it. It stays outside the lookup queue, because the list of transaction ids alone can be 11 MB. The server never asks for the verbose mempool: it picks 1,000 ids at random and fetches their entries 250 at a time. A node that will not give a block template leaves `nextBlock` null. With `OBS_DEBUG` set, each build logs how long the template, the id list and the entries took.
 
@@ -152,7 +164,7 @@ A halving era is counted only when asked for, from a copy of its blocks, so that
 | Path under `OBS_DATA_DIR` | Contents |
 | --- | --- |
 | `history.json` | The history samples, saved every 10 minutes and on shutdown |
-| `session.key` | The 32 random bytes that sign sessions, mode 0600, created when missing. Replacing it ends every session |
+| `session.key` | The 32 random bytes that sign sessions, mode 0600, created when missing, and not at all in public mode. Replacing it ends every session |
 | `chain/blocks.bin` | One 6-byte record per block, by height: u32 time, u16 transaction count, little-endian |
 | `chain/index.json` | How many records are valid, whether the backfill is complete, each epoch's difficulty, and the newest 200 block hashes |
 

@@ -1,11 +1,9 @@
-//! Address lookup: a client of the Electrum protocol, and what it makes of an address.
+//! Address lookup: a client of Fulcrum, over the Electrum protocol, and what it makes of an address.
 
 use std::{
     fmt, io,
-    sync::{
-        Arc, Mutex as SyncMutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    net::IpAddr,
+    sync::{Arc, Mutex as SyncMutex, atomic::Ordering},
     time::Duration,
 };
 
@@ -14,16 +12,23 @@ use serde_json::{Value, json, value::RawValue};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
-    sync::{Mutex, OwnedMutexGuard},
+    sync::{Mutex, Semaphore},
     time::{Instant, timeout},
 };
 
-use crate::{address::Address, api::*, state::App};
+use crate::{
+    address::Address,
+    api::*,
+    limits,
+    state::{App, LookupRefusal},
+};
 
-/// For a connection, a greeting or a ping, which only a busy server delays.
+/// For a connection, a greeting or a ping.
 const PROMPT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 /// For all of one address.
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+/// Lookups running or waiting, each commonly a second or less.
+const LOOKUPS: usize = 5;
 /// About 150,000 transactions.
 const MAX_ANSWER: u64 = 16 << 20;
 const MAX_HISTORY: usize = 500;
@@ -38,12 +43,10 @@ pub enum IndexerError {
     /// With how to turn address lookup on, where the server was told.
     Off(Option<String>),
     Unreachable,
-    Syncing,
-    /// The server, by name, ran out of time on an address.
-    Slow(String),
-    Busy,
+    Slow,
     TooMuchHistory,
     Refused(String),
+    Admission(LookupRefusal),
 }
 
 impl fmt::Display for IndexerError {
@@ -51,24 +54,18 @@ impl fmt::Display for IndexerError {
         f.write_str(match self {
             Self::Off(None) => "Address lookup is off.",
             Self::Off(Some(help)) => return write!(f, "Address lookup is off. {help}"),
-            Self::Unreachable => {
-                "The Electrum server cannot be reached. It may still be starting or syncing."
-            }
-            Self::Syncing => "The Electrum server is still building its index.",
-            Self::Slow(name) => {
-                return write!(
-                    f,
-                    "This address has too much history for {name} to answer in time."
-                );
-            }
-            Self::Busy => {
-                "The Electrum server is still busy with an earlier lookup. Try again shortly."
-            }
+            Self::Unreachable => "Fulcrum cannot be reached. It may still be starting or syncing.",
+            Self::Admission(refusal) => return fmt::Display::fmt(refusal, f),
+            Self::Slow => "Fulcrum took too long to answer.",
             Self::TooMuchHistory => "This address has too much history to look up.",
-            Self::Refused(message) => {
-                return write!(f, "The Electrum server could not answer: {message}");
-            }
+            Self::Refused(message) => return write!(f, "Fulcrum could not answer: {message}"),
         })
+    }
+}
+
+impl From<LookupRefusal> for IndexerError {
+    fn from(refusal: LookupRefusal) -> Self {
+        Self::Admission(refusal)
     }
 }
 
@@ -87,22 +84,6 @@ struct Reply<'a> {
 #[derive(Deserialize)]
 struct ReplyError {
     message: String,
-}
-
-impl From<ReplyError> for IndexerError {
-    fn from(error: ReplyError) -> Self {
-        let message = error.message.to_lowercase();
-        if message.contains("unavailable index") {
-            Self::Syncing
-        } else if ["exceeds max history", "index entries", "too large"]
-            .iter()
-            .any(|words| message.contains(words))
-        {
-            Self::TooMuchHistory
-        } else {
-            Self::Refused(error.message)
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -163,51 +144,29 @@ impl Connection {
             |e: serde_json::Error| IndexerError::Refused(format!("unexpected answer, {e}"));
         let reply: Reply = serde_json::from_slice(&answer).map_err(unexpected)?;
         match reply.error {
-            Some(error) => Err(error.into()),
+            Some(error) => Err(IndexerError::Refused(error.message)),
             None => {
                 serde_json::from_str(reply.result.map_or("null", RawValue::get)).map_err(unexpected)
             }
         }
     }
 
-    /// Electrs keeps a subscribed script's status, and answers for it from that; for any other
-    /// it computes the status again at every call.
     async fn look_up(&mut self, script_hash: &str) -> IndexerResult<(Balance, Vec<HistoryItem>)> {
         let script = json!([script_hash]);
-        let _: Value = self
-            .call("blockchain.scripthash.subscribe", script.clone())
-            .await?;
-        let found = self.look_up_subscribed(&script).await;
-        let unsubscribed: IndexerResult<Value> =
-            self.call("blockchain.scripthash.unsubscribe", script).await;
-        // Closing the connection is the other way to end a subscription.
-        self.broken |= unsubscribed.is_err();
-        found
-    }
-
-    async fn look_up_subscribed(
-        &mut self,
-        script: &Value,
-    ) -> IndexerResult<(Balance, Vec<HistoryItem>)> {
         let history: Vec<HistoryItem> = self
             .call("blockchain.scripthash.get_history", script.clone())
             .await?;
-        // Past its limit Fulcrum answers with an empty history, not an error. Only Fulcrum
-        // knows this method.
+        // Past its limit Fulcrum answers with an empty history, not an error.
         if !history.iter().any(|item| item.height > 0) {
-            let first_use: IndexerResult<Option<FirstUse>> = self
+            let first_use: Option<FirstUse> = self
                 .call("blockchain.scripthash.get_first_use", script.clone())
-                .await;
-            match first_use {
-                Ok(Some(first_use)) if first_use.height > 0 => {
-                    return Err(IndexerError::TooMuchHistory);
-                }
-                Ok(_) | Err(IndexerError::Refused(_)) => {}
-                Err(e) => return Err(e),
+                .await?;
+            if first_use.is_some_and(|first_use| first_use.height > 0) {
+                return Err(IndexerError::TooMuchHistory);
             }
         }
         let balance = self
-            .call("blockchain.scripthash.get_balance", script.clone())
+            .call("blockchain.scripthash.get_balance", script)
             .await?;
         Ok((balance, history))
     }
@@ -235,10 +194,8 @@ impl Connection {
 
 pub struct Indexer {
     server: String,
-    connection: Arc<Mutex<Option<Connection>>>,
-    /// Set while the server, once reached, answers nothing. Electrs serves one request at a
-    /// time and finishes even one whose client has gone.
-    busy: AtomicBool,
+    connection: Mutex<Option<Connection>>,
+    room: Semaphore,
     latest: SyncMutex<Option<(Instant, AddressDetail)>>,
 }
 
@@ -246,8 +203,8 @@ impl Indexer {
     pub fn new(server: String) -> Self {
         Self {
             server,
-            connection: Arc::default(),
-            busy: AtomicBool::new(false),
+            connection: Mutex::new(None),
+            room: Semaphore::new(LOOKUPS),
             latest: SyncMutex::new(None),
         }
     }
@@ -257,69 +214,44 @@ impl Indexer {
         *self.latest.lock().unwrap() = None;
     }
 
-    /// The answer to a lookup that needs no server: a recent result, or that it is busy.
-    fn at_once(&self, address: &Address) -> Option<IndexerResult<AddressDetail>> {
+    fn kept(&self, address: &Address) -> Option<AddressDetail> {
         let latest = self.latest.lock().unwrap();
         latest
             .as_ref()
             .filter(|(at, detail)| detail.address == address.text && at.elapsed() < KEPT)
-            .map(|(_, detail)| Ok(detail.clone()))
-            .or_else(|| {
-                self.busy
-                    .load(Ordering::Relaxed)
-                    .then_some(Err(IndexerError::Busy))
-            })
+            .map(|(_, detail)| detail.clone())
     }
 
     /// A connection that has just answered: the one in `slot`, or else a new one.
     async fn connect(&self, app: &App, slot: &mut Option<Connection>) -> IndexerResult<Connection> {
         if let Some(mut connection) = slot.take() {
+            // Fulcrum closes a connection left idle.
             let ping = connection.call::<Value>("server.ping", json!([]));
-            if timeout(PROMPT, ping).await.is_err() {
-                return Err(self.silent(app));
-            }
-            if !connection.broken {
+            if timeout(PROMPT, ping).await.is_ok() && !connection.broken {
                 return Ok(connection);
             }
         }
-        let greeted = match timeout(PROMPT, TcpStream::connect(&self.server)).await {
-            Ok(Ok(stream)) => match timeout(PROMPT, Connection::greet(stream)).await {
-                Ok(greeted) => greeted.ok(),
-                Err(_) => return Err(self.silent(app)),
-            },
-            _ => None,
-        };
-        self.busy.store(false, Ordering::Relaxed);
-        app.set_indexer(greeted.as_ref().map(|(_, name)| name.clone()));
-        greeted
-            .map(|(connection, _)| connection)
-            .ok_or(IndexerError::Unreachable)
+        let greeted = timeout(PROMPT, async {
+            Connection::greet(TcpStream::connect(&self.server).await.ok()?)
+                .await
+                .ok()
+        });
+        let (connection, name) = greeted.await.ok().flatten().unzip();
+        app.set_indexer(name);
+        connection.ok_or(IndexerError::Unreachable)
     }
 
-    fn silent(&self, app: &App) -> IndexerError {
-        if app.snapshot.read().unwrap().indexer.is_none() {
-            return IndexerError::Unreachable;
+    async fn look_up(&self, app: &App, address: &Address) -> IndexerResult<AddressDetail> {
+        let mut slot = self.connection.lock().await;
+        if let Some(detail) = self.kept(address) {
+            return Ok(detail);
         }
-        self.busy.store(true, Ordering::Relaxed);
-        IndexerError::Busy
-    }
-
-    async fn look_up(
-        &self,
-        app: &App,
-        address: &Address,
-        mut slot: OwnedMutexGuard<Option<Connection>>,
-    ) -> IndexerResult<AddressDetail> {
+        // Out of the slot while in use, so that a lookup cut short takes it along.
         let mut connection = self.connect(app, &mut slot).await?;
         let script_hash = address.script_hash();
-        let lookup = timeout(LOOKUP_TIMEOUT, connection.look_up(&script_hash));
-        let Ok(found) = lookup.await else {
-            self.busy.store(true, Ordering::Relaxed);
-            let name = app.snapshot.read().unwrap().indexer.clone();
-            return Err(IndexerError::Slow(
-                name.unwrap_or("the Electrum server".into()),
-            ));
-        };
+        let found = timeout(LOOKUP_TIMEOUT, connection.look_up(&script_hash))
+            .await
+            .map_err(|_| IndexerError::Slow)?;
         if !connection.broken {
             *slot = Some(connection);
         }
@@ -369,40 +301,29 @@ fn detail(
     }
 }
 
-pub async fn look_up(app: &Arc<App>, address: &Address) -> IndexerResult<AddressDetail> {
+/// Cache hits at admission are free. A miss spends budget before it can queue.
+pub async fn look_up(app: &App, visitor: IpAddr, address: &Address) -> IndexerResult<AddressDetail> {
     let indexer = app
         .indexer
         .as_ref()
         .ok_or_else(|| IndexerError::Off(app.help.address_lookup.clone()))?;
-    if let Some(answer) = indexer.at_once(address) {
-        return answer;
+    if let Some(detail) = indexer.kept(address) {
+        return Ok(detail);
     }
-    // Takes its turn without holding up the node's lookups for as long as the server needs.
-    app.paced(async {}).await;
-    let slot = indexer.connection.clone().lock_owned().await;
-    if let Some(answer) = indexer.at_once(address) {
-        return answer;
-    }
-    // A task of its own, since a client that hangs up would not stop the server's work.
-    let (app, address) = (app.clone(), address.clone());
-    tokio::spawn(async move {
-        let indexer = app.indexer.as_ref().unwrap();
-        indexer.look_up(&app, &address, slot).await
-    })
-    .await
-    .unwrap()
+    app.charge(visitor, limits::ADDRESS_LOOKUP)?;
+    app.paced(async {}).await?;
+    let _place = indexer.room.try_acquire().map_err(|_| LookupRefusal::Busy)?;
+    indexer.look_up(app, address).await
 }
 
-/// Keeps `Snapshot::indexer` true while someone is watching, and finds when a busy server is
-/// done.
+/// Keeps `Snapshot::indexer` true while someone is watching.
 pub async fn follow(app: Arc<App>) {
     let Some(indexer) = &app.indexer else { return };
     let mut checked: Option<Instant> = None;
     loop {
         let reachable = app.snapshot.read().unwrap().indexer.is_some();
         let due = checked.is_none_or(|at| {
-            indexer.busy.load(Ordering::Relaxed)
-                || app.watchers.load(Ordering::Relaxed) > 0 && (!reachable || at.elapsed() >= PING)
+            app.watchers.load(Ordering::Relaxed) > 0 && (!reachable || at.elapsed() >= PING)
         });
         if due && let Ok(mut slot) = indexer.connection.try_lock() {
             *slot = indexer.connect(&app, &mut slot).await.ok();

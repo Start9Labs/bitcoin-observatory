@@ -1,8 +1,10 @@
 //! What the tasks share: the current state, the event stream, and the node's tip.
 
 use std::{
+    fmt,
     fs::File,
     io::{self, Write},
+    net::IpAddr,
     path::Path,
     sync::{Arc, RwLock, atomic::AtomicUsize},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -10,21 +12,54 @@ use std::{
 
 use serde::Serialize;
 use tokio::{
-    sync::{Mutex, Notify, broadcast, watch},
+    sync::{Mutex, Notify, Semaphore, broadcast, watch},
     time::Instant,
 };
 
 use crate::{
-    addrs::AddrBook, api::*, auth::Auth, chain::ChainCache, detail::BlockContents,
-    indexer::Indexer, mempool::MempoolReport, rpc::Rpc,
+    addrs::AddrBook,
+    api::*,
+    auth::Auth,
+    chain::ChainCache,
+    detail::BlockContents,
+    frames::Frame,
+    indexer::Indexer,
+    limits::{self, Limits},
+    mempool::MempoolReport,
+    rpc::Rpc,
 };
 
 const LOOKUP_INTERVAL: Duration = Duration::from_millis(100);
+/// Lookups running or waiting: two seconds' worth of intervals, and as long again or so for the
+/// lookups themselves.
+const LOOKUPS: usize = 20;
 
-#[derive(Clone)]
-pub struct Event {
-    pub name: &'static str,
-    pub data: Arc<str>,
+#[derive(Clone, Debug, PartialEq)]
+pub enum LookupRefusal {
+    Busy,
+    RateLimited(Duration),
+}
+
+impl LookupRefusal {
+    pub fn retry_after(&self) -> u64 {
+        match self {
+            Self::Busy => 3,
+            Self::RateLimited(wait) => wait.as_secs() + u64::from(wait.subsec_nanos() != 0),
+        }
+    }
+}
+
+impl fmt::Display for LookupRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Busy => f.write_str("The server is busy. Try again shortly."),
+            Self::RateLimited(_) => {
+                let wait = self.retry_after();
+                let unit = if wait == 1 { "second" } else { "seconds" };
+                write!(f, "Too many lookups. Try again in {wait} {unit}.")
+            }
+        }
+    }
 }
 
 /// How far the node has validated. `hash` is its best block, which a loaded
@@ -46,12 +81,15 @@ pub struct Help {
 
 pub struct App {
     pub help: Help,
-    pub auth: Auth,
+    /// `None` in public mode.
+    pub auth: Option<Auth>,
+    pub limits: Limits,
     pub rpc: Rpc,
     /// `None` while address lookup is off.
     pub indexer: Option<Indexer>,
     /// When the next lookup may ask the node.
     lookup_turn: Mutex<Instant>,
+    pub lookup_room: Semaphore,
     pub block_contents: BlockContents,
     pub mempool_report: MempoolReport,
     /// Held while an era is counted, so that everyone waiting shares it.
@@ -60,7 +98,7 @@ pub struct App {
     pub snapshot: RwLock<Snapshot>,
     pub addrs: RwLock<AddrBook>,
     pub chain: RwLock<ChainCache>,
-    pub events: broadcast::Sender<Event>,
+    pub events: broadcast::Sender<Arc<Frame>>,
     /// Open streams.
     pub watchers: AtomicUsize,
     /// Signalled when a stream opens.
@@ -73,7 +111,7 @@ pub struct App {
 impl App {
     pub fn new(
         help: Help,
-        auth: Auth,
+        auth: Option<Auth>,
         rpc: Rpc,
         indexer: Option<Indexer>,
         history: History,
@@ -82,9 +120,11 @@ impl App {
         Self {
             help,
             auth,
+            limits: Limits::default(),
             rpc,
             indexer,
             lookup_turn: Mutex::new(Instant::now()),
+            lookup_room: Semaphore::new(LOOKUPS),
             block_contents: BlockContents::default(),
             mempool_report: MempoolReport::default(),
             era_build: Mutex::default(),
@@ -117,15 +157,41 @@ impl App {
         }
     }
 
+    pub fn is_public(&self) -> bool {
+        self.auth.is_none()
+    }
+
+    pub fn charge(&self, visitor: IpAddr, cost: Duration) -> Result<(), LookupRefusal> {
+        if self.is_public() {
+            self.limits
+                .spend(visitor, cost)
+                .map_err(LookupRefusal::RateLimited)?;
+        }
+        Ok(())
+    }
+
+    pub async fn node_lookup<T>(
+        &self,
+        visitor: IpAddr,
+        lookup: impl Future<Output = T>,
+    ) -> Result<T, LookupRefusal> {
+        self.charge(visitor, limits::LOOKUP)?;
+        self.paced(lookup).await
+    }
+
     /// Runs a client's lookup alone and no sooner than `LOOKUP_INTERVAL` after the last.
-    pub async fn paced<T>(&self, lookup: impl Future<Output = T>) -> T {
+    pub async fn paced<T>(&self, lookup: impl Future<Output = T>) -> Result<T, LookupRefusal> {
+        let _place = self
+            .lookup_room
+            .try_acquire()
+            .map_err(|_| LookupRefusal::Busy)?;
         let mut turn = self.lookup_turn.lock().await;
         tokio::time::sleep_until(*turn).await;
         // Set before as well, since a client that hangs up cancels the lookup.
         *turn = Instant::now() + LOOKUP_INTERVAL;
         let found = lookup.await;
         *turn = Instant::now() + LOOKUP_INTERVAL;
-        found
+        Ok(found)
     }
 
     /// The node's chain, as `getblockchaininfo` names it.
@@ -135,7 +201,7 @@ impl App {
         chain.map_or("main".into(), |chain| chain.chain.clone())
     }
 
-    /// Records the Electrum server's name, `None` while it cannot be reached.
+    /// Records Fulcrum's name for itself, `None` while it cannot be reached.
     pub fn set_indexer(&self, name: Option<String>) {
         let mut snapshot = self.snapshot.write().unwrap();
         if snapshot.indexer != name {
@@ -144,10 +210,10 @@ impl App {
         }
     }
 
-    pub fn emit(&self, name: &'static str, payload: &impl Serialize) {
+    pub fn emit(&self, name: &str, payload: &impl Serialize) {
         if self.events.receiver_count() > 0 {
-            let data = serde_json::to_string(payload).unwrap().into();
-            let _ = self.events.send(Event { name, data });
+            let json = serde_json::to_string(payload).unwrap();
+            let _ = self.events.send(Arc::new(Frame::event(name, &json)));
         }
     }
 }

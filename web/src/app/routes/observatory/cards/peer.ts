@@ -10,14 +10,19 @@ import { Copy } from '../../../components/copy'
 import { NetworkLabel } from '../../../components/network'
 import { Tally } from '../../../components/tally'
 import { DurationPipe, FeeRatePipe, SiPipe } from '../../../pipes/format'
+import { RefusalPipe } from '../../../pipes/refusal'
 import { AuthService } from '../../../services/auth.service'
 import { FeedService, NOW } from '../../../services/feed.service'
+import { refresh, retryRefused } from '../../../utils/refusal'
 
 @Component({
   selector: 'app-peer-card',
   template: `
     @if (!live()) {
       <p class="g-secondary">This peer has disconnected</p>
+    }
+    @if (detail.error(); as error) {
+      <p class="g-secondary">{{ error | refusal }}</p>
     }
     @if (peer(); as peer) {
       <dl compact tuiList="s">
@@ -188,6 +193,7 @@ import { FeedService, NOW } from '../../../services/feed.service'
     DurationPipe,
     FeeRatePipe,
     NetworkLabel,
+    RefusalPipe,
     SiPipe,
     Tally,
     TuiChip,
@@ -213,6 +219,8 @@ export class PeerCard {
       this.auth.guard(peerDetail(params.id, '', abortSignal), abortSignal),
   })
 
+  protected readonly retry = retryRefused(this.detail)
+
   protected readonly more = computed(() =>
     this.detail.hasValue() ? this.detail.value() : null,
   )
@@ -221,5 +229,5 @@ export class PeerCard {
 
   protected readonly refresh = interval(10_000)
     .pipe(takeUntilDestroyed())
-    .subscribe(() => this.live() && this.detail.reload())
+    .subscribe(() => this.live() && refresh(this.detail))
 }
