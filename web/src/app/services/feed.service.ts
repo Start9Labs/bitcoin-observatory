@@ -6,7 +6,11 @@ import {
   Service,
 } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
-import type { Snapshot } from '@bitcoin-ui/scene/api'
+import {
+  EPOCH_BLOCKS,
+  HALVING_BLOCKS,
+  type Snapshot,
+} from '@bitcoin-ui/scene/api'
 import { connectFeed } from '@bitcoin-ui/scene/feed'
 import { interval, map, Observable, startWith } from 'rxjs'
 
@@ -55,6 +59,50 @@ export class FeedService {
   readonly indexer = computed(() => this.state()?.indexer)
   readonly history = computed(() => this.state()?.history)
 
+  readonly answering = computed(() => this.state()?.status === 'ok')
+
+  /** The heights the chain cache has reached and is headed for, as counts of blocks. */
+  private readonly cached = computed(
+    () => (this.state()?.chainCache.height ?? -1) + 1,
+  )
+  private readonly target = computed(
+    (chain = this.chain()) =>
+      // The cache follows the blocks validated so far, not a loaded snapshot's tip.
+      (chain?.backgroundValidation?.blocks ?? chain?.blocks ?? -1) + 1,
+  )
+
+  /** The one-time read of the chain's history from the node; null once it is done. */
+  readonly backfill = computed(() =>
+    !this.chain() || this.state()?.chainCache.complete !== false
+      ? null
+      : {
+          read: this.cached(),
+          total: this.target(),
+          growing:
+            this.chain()!.initialBlockDownload ||
+            !!this.chain()!.backgroundValidation,
+        },
+  )
+
+  /** The node's own sync, once that alone keeps the chain from being whole; null when it is done. */
+  readonly verifying = computed((chain = this.chain()) => {
+    if (!chain || this.backfill()) return null
+    // With a loaded snapshot, the chain cache follows the validation of its history.
+    if (chain.backgroundValidation)
+      return {
+        label: 'Validating history',
+        read: chain.backgroundValidation.blocks,
+        total: chain.backgroundValidation.snapshotHeight,
+      }
+    return chain.initialBlockDownload
+      ? {
+          label: 'Verifying the chain',
+          read: chain.verificationProgress,
+          total: 1,
+        }
+      : null
+  })
+
   /** While syncing, the age of the tip; otherwise the time since the last block arrived. */
   readonly sinceBlock = computed(
     (chain = this.chain(), block = this.blocks()[0]) =>
@@ -72,6 +120,23 @@ export class FeedService {
     if (state.status !== 'ok') return state.status
     return this.connected() ? 'ok' : 'lost'
   })
+
+  /** What `/api/era` still waits for, in blocks; null for an era it can answer or that has not begun. */
+  eraWait(era: number) {
+    const first = era * HALVING_BLOCKS
+    // An era is counted to the end of its last difficulty epoch.
+    const end =
+      Math.ceil((first + HALVING_BLOCKS) / EPOCH_BLOCKS) * EPOCH_BLOCKS
+    if (
+      first > (this.chain()?.blocks ?? -1) ||
+      this.cached() >= (this.backfill() ? end : first + 1)
+    )
+      return null
+    return {
+      read: Math.max(0, this.cached() - first),
+      total: Math.max(1, Math.min(end, this.target()) - first),
+    }
+  }
 
   constructor() {
     this.feed.onUnauthorized(() => this.auth.expire())

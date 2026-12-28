@@ -66,11 +66,20 @@ const key = (selected: Selected | Pick | null) =>
           [appPoint]="{ kind: 'era', era }"
           [attr.aria-pressed]="active() === era"
           [class._hovered]="hovered() === era"
+          [class._waiting]="store.eraWait(era)"
           [size]="size()"
           [tuiHint]="hint"
           (click)="selection.select({ kind: 'era', era })"
         >
-          <span [attr.aria-label]="subsidy(era) | btc" [tuiStatus]="color(era)">
+          <span
+            [attr.aria-label]="
+              (subsidy(era) | btc) +
+              (store.eraWait(era) ? ', still loading' : '')
+            "
+            [tuiStatus]="
+              store.eraWait(era) ? 'var(--tui-text-tertiary)' : color(era)
+            "
+          >
             {{
               size() === 'xs'
                 ? (subsidy(era) / 1e8 | number: '1.0-8')
@@ -88,6 +97,10 @@ const key = (selected: Selected | Pick | null) =>
           @if (years(era); as years) {
             <br />
             {{ years }}
+          }
+          @if (store.eraWait(era)) {
+            <br />
+            Still loading from the node
           }
         </ng-template>
       }
@@ -111,6 +124,10 @@ const key = (selected: Selected | Pick | null) =>
       pointer-events: auto;
       border-radius: 1rem;
       font-weight: 500;
+
+      &._waiting {
+        color: var(--tui-text-secondary);
+      }
 
       &._hovered,
       &:hover {
@@ -146,9 +163,9 @@ const key = (selected: Selected | Pick | null) =>
   ],
 })
 export class Sectors {
-  private readonly store = inject(FeedService)
   private readonly breakpoint = inject(TUI_BREAKPOINT)
 
+  protected readonly store = inject(FeedService)
   protected readonly selection = inject(SelectionService)
   protected readonly networks = NETWORKS
   protected readonly halvingBlocks = HALVING_BLOCKS

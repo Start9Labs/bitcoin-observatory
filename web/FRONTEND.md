@@ -38,6 +38,9 @@ Same-origin `/api`, through the functions of `@bitcoin-ui/scene/feed` alone.
   reload calls `refresh`.
 - `FeedService` owns the one feed, exposes its state as signals and hands the feed itself to the
   scene. The dashboard page provides it, so it opens after login and closes on logout.
+  Anything that needs the chain's history asks its `backfill` or `eraWait` first, and shows
+  `label[appChainProgress]` while that is still being read; `verifying` is the node's own sync,
+  which the chain in the picture waits for after that.
 - `SelectionService`, provided beside it, holds the open card and the ones it was reached through:
   `select` opens a card afresh, `follow` opens one from inside another, `back` returns. The `Scene`
   directive turns its `pick` into calls on the scene; nothing else calls `focus` or `home`.

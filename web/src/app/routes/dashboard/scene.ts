@@ -1,4 +1,5 @@
 import {
+  computed,
   DestroyRef,
   Directive,
   effect,
@@ -22,7 +23,7 @@ import { FeedService } from '../../services/feed.service'
   exportAs: 'scene',
 })
 export class Scene {
-  private readonly feed = inject(FeedService).feed
+  private readonly store = inject(FeedService)
   private readonly canvas = tuiInjectElement<HTMLCanvasElement>()
   private readonly reducedMotion = inject(TUI_REDUCED_MOTION)
   private readonly destroyRef = inject(DestroyRef)
@@ -38,11 +39,18 @@ export class Scene {
   public readonly handle = signal<SceneHandle | null>(null)
   public readonly orbiting = signal(false)
 
+  /** Whether the era in focus is still to load; it is framed again once it has. */
+  private readonly waiting = computed(
+    (pick = this.focused()) =>
+      pick?.kind === 'era' && !!this.store.eraWait(pick.era),
+  )
+
   protected readonly sync = [
     effect(() => this.handle()?.hover(this.pointed())),
     effect(onCleanup => {
       const handle = this.handle()
       const pick = this.focused()
+      this.waiting()
       if (!handle || pick === undefined) return
       if (pick) {
         this.away = true
@@ -88,7 +96,7 @@ export class Scene {
         return this.failed.set(true)
       const { createScene } = await import('@bitcoin-ui/scene')
       if (this.destroyRef.destroyed) return
-      const handle = createScene(this.canvas, this.feed, {
+      const handle = createScene(this.canvas, this.store.feed, {
         reducedMotion: this.reducedMotion,
       })
       this.destroyRef.onDestroy(() => handle.dispose())

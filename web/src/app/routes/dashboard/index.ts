@@ -10,7 +10,9 @@ import {
 import { Router } from '@angular/router'
 import { TuiButton, TuiHint, TuiNotification, TuiTitle } from '@taiga-ui/core'
 import { TuiBadge, TuiStatus } from '@taiga-ui/kit'
+import { TuiCardLarge } from '@taiga-ui/layout'
 
+import { ChainProgress } from '../../components/chain-progress'
 import { Panel } from '../../components/panel'
 import { DurationPipe, SiPipe } from '../../pipes/format'
 import { AuthService } from '../../services/auth.service'
@@ -56,6 +58,35 @@ import { Sectors } from './sectors'
         </button>
       }
     </ng-template>
+    <ng-template #progress>
+      @if (store.backfill(); as backfill) {
+        <label
+          appChainProgress="Reading the chain’s history"
+          tuiTitle="s"
+          [read]="backfill.read"
+          [total]="backfill.total"
+        >
+          The chain in the picture fills in as its blocks are read from the
+          node.
+          @if (backfill.growing) {
+            The node is still working through the chain itself, so more will
+            follow.
+          } @else {
+            This happens once.
+          }
+        </label>
+      } @else if (store.verifying(); as verifying) {
+        <label
+          tuiTitle="s"
+          [appChainProgress]="verifying.label"
+          [read]="verifying.read"
+          [total]="verifying.total"
+        >
+          The node itself is still verifying the chain. The chain in the picture
+          follows as it goes.
+        </label>
+      }
+    </ng-template>
     @if (cinema()) {
       <footer>
         @if (store.chain(); as chain) {
@@ -79,6 +110,11 @@ import { Sectors } from './sectors'
             {{ mempool.vbytes | si: 'vB' }}
             <span tuiSubtitle>Mempool</span>
           </span>
+        }
+        @if (store.answering() && (store.backfill() || store.verifying())) {
+          <div class="history">
+            <ng-container [ngTemplateOutlet]="progress" />
+          </div>
         }
         <div class="corner">
           <ng-container [ngTemplateOutlet]="orbit" />
@@ -171,7 +207,18 @@ import { Sectors } from './sectors'
               </div>
             }
           }
-          <ng-container [ngTemplateOutlet]="orbit" />
+          @if (scene.handle()) {
+            <div class="foot">
+              @if (
+                store.answering() && (store.backfill() || store.verifying())
+              ) {
+                <div tuiCardLarge class="history">
+                  <ng-container [ngTemplateOutlet]="progress" />
+                </div>
+              }
+              <ng-container [ngTemplateOutlet]="orbit" />
+            </div>
+          }
         </div>
 
         <div class="start">
@@ -378,9 +425,25 @@ import { Sectors } from './sectors'
       background: var(--tui-background-elevation-3);
     }
 
-    .centre .orbit {
+    .foot {
+      display: flex;
+      align-items: flex-end;
+      gap: 0.75rem;
+      inline-size: 100%;
       margin-block-start: auto;
-      margin-inline-start: auto;
+
+      .orbit {
+        margin-inline-start: auto;
+      }
+
+      /* Beside the chain, which stands in the middle, where there is room. */
+      .history {
+        margin-inline-start: max(0px, 50% - 22rem);
+      }
+    }
+
+    .history {
+      flex: 0 1 18rem;
     }
 
     .details {
@@ -442,8 +505,18 @@ import { Sectors } from './sectors'
           min-block-size: 42vh;
         }
 
-        .centre .orbit {
-          margin-block-start: 0;
+        .foot {
+          flex: 1;
+          flex-direction: column;
+          justify-content: space-between;
+        }
+
+        .foot .history {
+          order: 1;
+          flex: none;
+          box-sizing: border-box;
+          inline-size: 100%;
+          margin: 0;
         }
 
         &:has(.details) .end {
@@ -502,6 +575,7 @@ import { Sectors } from './sectors'
   },
   providers: [FeedService, SelectionService],
   imports: [
+    ChainProgress,
     Blocks,
     Chain,
     NgTemplateOutlet,
@@ -520,6 +594,7 @@ import { Sectors } from './sectors'
     SiPipe,
     TuiBadge,
     TuiButton,
+    TuiCardLarge,
     TuiHint,
     TuiNotification,
     TuiStatus,
