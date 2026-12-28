@@ -5,6 +5,7 @@ import { TuiIcon, TuiTitle } from '@taiga-ui/core'
 import { TuiProgress } from '@taiga-ui/kit'
 import { TuiList } from '@taiga-ui/layout'
 
+import { ChainProgress } from '../../../components/chain-progress'
 import { DurationPipe, SiPipe } from '../../../pipes/format'
 import { FeedService } from '../../../services/feed.service'
 import { SelectionService } from '../../../services/selection.service'
@@ -12,6 +13,28 @@ import { SelectionService } from '../../../services/selection.service'
 @Component({
   selector: 'app-chain',
   template: `
+    @if (store.backfill(); as backfill) {
+      <label
+        appChainProgress="Reading history"
+        tuiTitle="s"
+        [read]="backfill.read"
+        [total]="backfill.total"
+      >
+        {{ backfill.read | number }} of {{ backfill.total | number }} blocks
+        read from the node{{ backfill.growing ? ' so far' : '' }}. Each halving
+        era opens once its blocks are in.
+      </label>
+    } @else if (store.verifying(); as verifying) {
+      <label
+        tuiTitle="s"
+        [appChainProgress]="verifying.label"
+        [read]="verifying.read"
+        [total]="verifying.total"
+      >
+        The node itself is still verifying the chain. Its history here follows
+        as it goes.
+      </label>
+    }
     @if (store.chain(); as chain) {
       <label tuiTitle="s">
         <span class="g-between">
@@ -180,6 +203,7 @@ import { SelectionService } from '../../../services/selection.service'
     }
   `,
   imports: [
+    ChainProgress,
     DecimalPipe,
     DurationPipe,
     PercentPipe,

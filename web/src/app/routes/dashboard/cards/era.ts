@@ -14,6 +14,7 @@ import { TuiLink, TuiLoader, TuiTitle } from '@taiga-ui/core'
 import { TuiProgress } from '@taiga-ui/kit'
 import { TuiList } from '@taiga-ui/layout'
 
+import { ChainProgress } from '../../../components/chain-progress'
 import { Sparkline } from '../../../components/sparkline'
 import { BtcPipe, DurationPipe, SiPipe } from '../../../pipes/format'
 import { RefusalPipe } from '../../../pipes/refusal'
@@ -47,7 +48,24 @@ import { refresh, retryRefused } from '../../../utils/refusal'
         </span>
       </label>
     }
-    @if (detail.error(); as error) {
+    @if (store.eraWait(era()); as wait) {
+      @if (store.backfill()) {
+        <label
+          appChainProgress="Reading this era"
+          tuiTitle="s"
+          [read]="wait.read"
+          [total]="wait.total"
+        >
+          Still loading: its figures appear here once all of its blocks have
+          been read from the node.
+        </label>
+      } @else {
+        <p class="g-secondary">
+          Bitcoin is still validating this part of the chain. Its figures appear
+          here after that.
+        </p>
+      }
+    } @else if (detail.error(); as error) {
       <p class="g-secondary">
         {{ error | refusal }}
       </p>
@@ -211,6 +229,7 @@ import { refresh, retryRefused } from '../../../utils/refusal'
   `,
   host: { class: 'g-card' },
   imports: [
+    ChainProgress,
     RefusalPipe,
     BtcPipe,
     DatePipe,
@@ -228,8 +247,8 @@ import { refresh, retryRefused } from '../../../utils/refusal'
 })
 export class EraCard {
   private readonly auth = inject(AuthService)
-  private readonly store = inject(FeedService)
 
+  protected readonly store = inject(FeedService)
   protected readonly selection = inject(SelectionService)
   protected readonly now = inject(NOW)
   protected readonly epochBlocks = EPOCH_BLOCKS
@@ -250,8 +269,10 @@ export class EraCard {
     ),
   )
 
+  private readonly waiting = computed(() => !!this.store.eraWait(this.era()))
+
   protected readonly detail = resource({
-    params: () => ({ era: this.era() }),
+    params: () => (this.waiting() ? undefined : { era: this.era() }),
     loader: ({ params, abortSignal }) =>
       this.auth.guard(eraDetail(params.era, '', abortSignal), abortSignal),
   })
@@ -290,7 +311,7 @@ export class EraCard {
     () => this.store.state()?.chainCache.height,
   )
 
-  /** The chain cache grows with each block, and as it first loads; a finished era no longer changes. */
+  /** The chain cache grows with each block; a finished era no longer changes. */
   protected readonly refresh = effect(() => {
     this.cached()
     untracked(() => {

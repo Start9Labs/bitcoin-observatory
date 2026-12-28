@@ -46,12 +46,12 @@ export class Scene {
       if (!handle || pick === undefined) return
       if (pick) {
         this.away = true
-        // The scene loads in parts, so a thing it cannot find may be on its way.
+        // Era focus waits for scene geometry independently of server cache progress.
         const search = handle.focus(pick)
           ? null
           : interval(500)
               .pipe(
-                take(30),
+                take(pick.kind === 'era' ? Infinity : 30),
                 takeWhile(() => !handle.focus(pick)),
               )
               .subscribe()
