@@ -322,7 +322,7 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("observatory-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bitcoin-ui-{name}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("web")).unwrap();
         Self(dir)
     }
@@ -750,7 +750,7 @@ async fn guards_everything_but_the_open_routes() {
     let response = server.router.clone().oneshot(logout).await.unwrap();
     assert_eq!(response.status(), 204);
     let cleared = response.headers()[header::SET_COOKIE].to_str().unwrap();
-    assert!(cleared.starts_with("obs_session=;") && cleared.contains("Max-Age=0"));
+    assert!(cleared.starts_with("bitcoin_ui_session=;") && cleared.contains("Max-Age=0"));
 
     let mut restarted = Server::locked(&dir.0, None, &hash);
     restarted.cookie = server.cookie.clone();
@@ -1081,7 +1081,7 @@ async fn electrum_connection(mut stream: tokio::net::TcpStream, electrum: Arc<Mu
         let tx = |height: i64, n: u32| json!({"height": height, "tx_hash": format!("{n:064}")});
         let result = match method {
             "server.version" => {
-                assert_eq!(call["params"], json!(["bitcoin-observatory", "1.4"]));
+                assert_eq!(call["params"], json!(["bitcoin-ui", "1.4"]));
                 json!(["fake/1.0", "1.4"])
             }
             "server.ping" => Value::Null,

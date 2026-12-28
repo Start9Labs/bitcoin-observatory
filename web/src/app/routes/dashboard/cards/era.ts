@@ -8,8 +8,8 @@ import {
   resource,
   untracked,
 } from '@angular/core'
-import { EPOCH_BLOCKS, HALVING_BLOCKS } from '@observatory/scene/api'
-import { eraDetail } from '@observatory/scene/feed'
+import { EPOCH_BLOCKS, HALVING_BLOCKS } from '@bitcoin-ui/scene/api'
+import { eraDetail } from '@bitcoin-ui/scene/feed'
 import { TuiLink, TuiLoader, TuiTitle } from '@taiga-ui/core'
 import { TuiProgress } from '@taiga-ui/kit'
 import { TuiList } from '@taiga-ui/layout'

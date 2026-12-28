@@ -102,7 +102,7 @@ import { Sectors } from './sectors'
             <h1>
               <button title="The whole picture" type="button" (click)="home()">
                 <img alt="" src="logo.svg" />
-                Bitcoin Observatory
+                Start9 Bitcoin UI
               </button>
             </h1>
             <span [tuiStatus]="link().color">{{ link().label }}</span>
@@ -526,7 +526,7 @@ import { Sectors } from './sectors'
     TuiTitle,
   ],
 })
-export default class Observatory {
+export default class Dashboard {
   private readonly router = inject(Router)
   private readonly document = inject(DOCUMENT)
   private readonly scene = viewChild.required(Scene)

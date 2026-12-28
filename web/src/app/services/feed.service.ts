@@ -6,8 +6,8 @@ import {
   Service,
 } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
-import type { Snapshot } from '@observatory/scene/api'
-import { connectFeed } from '@observatory/scene/feed'
+import type { Snapshot } from '@bitcoin-ui/scene/api'
+import { connectFeed } from '@bitcoin-ui/scene/feed'
 import { interval, map, Observable, startWith } from 'rxjs'
 
 import { AuthService } from './auth.service'
@@ -24,7 +24,7 @@ export const NOW = new InjectionToken('NOW', {
     ),
 })
 
-/** Provided by the observatory page, so one feed lives from login to logout. */
+/** Provided by the dashboard page, so one feed lives from login to logout. */
 @Service({ autoProvided: false })
 export class FeedService {
   private readonly auth = inject(AuthService)

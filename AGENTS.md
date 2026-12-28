@@ -22,11 +22,11 @@ How to work in this repo, for humans and AI agents alike.
 ```sh
 npm ci --prefix scene
 npm ci --prefix web
-node mock/server.mjs              # the API from synthetic data, on :8088; --auth adds the login (password `observatory`)
+node mock/server.mjs              # the API from synthetic data, on :8088; --auth adds the login (password `bitcoin-ui`)
 npm run dev --prefix scene        # the 3D scene alone, against the mock
 npm start --prefix web            # the web app on :4201, proxying /api to a mock on :8101
-cd server && cargo test && cargo run   # the server, configured by the OBS_* variables (README § Configuration)
-docker build -t bitcoin-observatory .
+cd server && cargo test && cargo run   # the server, configured by the BITCOIN_UI_* variables (README § Configuration)
+docker build -t start9-bitcoin-ui .
 ```
 
 `npm run shot` in `scene/` screenshots a page in headless Chromium; it needs the browser first: `PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install --only-shell chromium` there.
@@ -37,13 +37,13 @@ CI runs the type checks (`npm run check` in `scene/` and `web/`), `npm run forma
 
 - Default branch `master`; changes land by pull request, and signed commits are required.
 - Commits: lowercase imperative one-liners.
-- A push to `master` builds and pushes `ghcr.io/start9labs/bitcoin-observatory:latest`. Pushing a `v<version>` tag pushes `:<version>`, the image a platform's package pins, and attaches a tarball of the binary and web files for each architecture to a GitHub release. The version is `version` in `server/Cargo.toml`; CI refuses a tag that differs from it.
+- A push to `master` builds and pushes `ghcr.io/start9labs/start9-bitcoin-ui:latest`. Pushing a `v<version>` tag pushes `:<version>`, the image a platform's package pins, and attaches a tarball of the binary and web files for each architecture to a GitHub release. The version is `version` in `server/Cargo.toml`; CI refuses a tag that differs from it.
 
 ## Operating rules
 
 - **The wire contract is `scene/src/api.ts` plus `ARCHITECTURE.md` § Wire contract.** A change to it lands with the server (`server/src/api.rs`), the mock (`mock/server.mjs`) and the browser in the same change.
 - **Keep the server free of C dependencies and TLS.** The `Dockerfile` cross-compiles it with `rust-lld` and no C cross-toolchain, so a crate that builds C fails the aarch64 image.
-- **Nothing in the application names a platform.** What differs between platforms arrives through an `OBS_*` variable; text that tells a user what to do on their platform comes from `OBS_PASSWORD_HELP` and `OBS_ADDRESS_LOOKUP_HELP`.
+- **Nothing in the application names a platform.** What differs between platforms arrives through an `BITCOIN_UI_*` variable; text that tells a user what to do on their platform comes from `BITCOIN_UI_PASSWORD_HELP` and `BITCOIN_UI_ADDRESS_LOOKUP_HELP`.
 - **The scene is framework-free.** `scene/` knows nothing of Angular; the web app reaches it through `createScene` and the feed.
 - **Stay light on the node.** Never ask for the verbose mempool or poll at the fast cadence with no page open; ARCHITECTURE § Server says what each call costs and why.
 - **Fixtures are synthetic.** Never commit a capture from a real node: peer and address-book data names real people's machines.

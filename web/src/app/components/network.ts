@@ -1,6 +1,6 @@
 import { Component, computed, input } from '@angular/core'
-import { type Network, NETWORKS } from '@observatory/scene/api'
-import { NETWORK_COLORS } from '@observatory/scene/contract'
+import { type Network, NETWORKS } from '@bitcoin-ui/scene/api'
+import { NETWORK_COLORS } from '@bitcoin-ui/scene/contract'
 import { tuiDirectiveBinding } from '@taiga-ui/cdk'
 import { TuiStatus } from '@taiga-ui/kit'
 

@@ -1,6 +1,6 @@
 import { DecimalPipe } from '@angular/common'
 import { Component, computed, inject, input, linkedSignal } from '@angular/core'
-import type { MempoolTx } from '@observatory/scene/api'
+import type { MempoolTx } from '@bitcoin-ui/scene/api'
 import { TuiLink } from '@taiga-ui/core'
 import { TuiPagination } from '@taiga-ui/kit'
 import { TuiList } from '@taiga-ui/layout'

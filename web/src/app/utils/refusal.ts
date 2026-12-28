@@ -1,5 +1,5 @@
 import { effect, type ResourceRef } from '@angular/core'
-import { Refusal } from '@observatory/scene/feed'
+import { Refusal } from '@bitcoin-ui/scene/feed'
 import { timer } from 'rxjs'
 
 /** The HTTP status behind a failed request, where it got an answer at all. */

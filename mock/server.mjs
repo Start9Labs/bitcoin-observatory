@@ -4,7 +4,7 @@
 //   node mock/server.mjs [--port 8088] [--block-seconds 30] [--peers 48] [--ibd] [--auth] [--no-password] [--public] [--signalling]
 //
 // --ibd starts the node at 35% of the chain and syncs it forward.
-// --auth requires a login; the password is `observatory`. --no-password also leaves none set.
+// --auth requires a login; the password is `bitcoin-ui`. --no-password also leaves none set.
 // --public takes precedence over both.
 // --signalling adds a soft fork that miners are signalling for.
 // --no-indexer turns address lookup off.
@@ -25,8 +25,8 @@ const PUBLIC = process.argv.includes('--public')
 const AUTH = !PUBLIC && (NO_PASSWORD || process.argv.includes('--auth'))
 const INDEXER = process.argv.includes('--no-indexer') ? null : 'Fulcrum mock 1.4'
 const BITCOIN_ADDRESS = /^(bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/
-const PASSWORD = 'observatory'
-const COOKIE = 'obs_session=mock'
+const PASSWORD = 'bitcoin-ui'
+const COOKIE = 'bitcoin_ui_session=mock'
 
 const NETWORKS = ['ipv4', 'ipv6', 'onion', 'i2p', 'cjdns']
 const EPOCH_BLOCKS = 2016
@@ -159,7 +159,7 @@ const ipBytes = (a) => {
 }
 const addrsBin = () => {
   const buf = Buffer.alloc(16 + addrs.length * 24)
-  buf.write('OBSA', 0, 'latin1')
+  buf.write('BUIA', 0, 'latin1')
   buf[4] = 1
   buf.writeUInt32LE(addrs.length, 8)
   buf.writeUInt32LE(addrsVersion, 12)
@@ -251,7 +251,7 @@ const chunkBin = (n) => {
   const count = Math.min(CHUNK_BLOCKS, validated + 1 - start)
   if (count <= 0) return null
   const buf = Buffer.alloc(16 + count * 6)
-  buf.write('OBSC', 0, 'latin1')
+  buf.write('BUIC', 0, 'latin1')
   buf[4] = 1
   buf.writeUInt32LE(start, 8)
   buf.writeUInt32LE(count, 12)
@@ -397,7 +397,7 @@ const chain = () => {
 const network = () => {
   const localAddresses = [
     { address: '203.0.113.77', port: 8333, score: 42, network: 'ipv4' },
-    { address: `${'observatorymock'.padEnd(56, 'a')}.onion`, port: 8333, score: 4, network: 'onion' },
+    { address: `${'bitcoinuimock'.padEnd(56, 'a')}.onion`, port: 8333, score: 4, network: 'onion' },
   ]
   return {
     networkActive: true,
@@ -787,7 +787,7 @@ createServer(async (req, res) => {
   const authenticated = !AUTH || (req.headers.cookie ?? '').includes(COOKIE)
   if (path === '/api/session') return json(res, {
     authenticated, passwordSet: !PUBLIC && !NO_PASSWORD,
-    passwordHelp: !PUBLIC && NO_PASSWORD ? 'Set OBS_PASSWORD and restart the server.' : null,
+    passwordHelp: !PUBLIC && NO_PASSWORD ? 'Set BITCOIN_UI_PASSWORD and restart the server.' : null,
     public: PUBLIC,
   })
   if (path === '/api/health') return json(res, { status: 'ok', statusMessage: null })
@@ -801,7 +801,7 @@ createServer(async (req, res) => {
     return res.end()
   }
   if (path === '/api/logout' && req.method === 'POST') {
-    res.writeHead(204, { 'set-cookie': 'obs_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' })
+    res.writeHead(204, { 'set-cookie': 'bitcoin_ui_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' })
     return res.end()
   }
   if (path.startsWith('/api/') && !authenticated) return json(res, { error: 'unauthorized' }, 401)
@@ -844,4 +844,4 @@ createServer(async (req, res) => {
   }
   if (path === '/api/epochs') return json(res, { difficulty: epochDifficulty })
   json(res, { error: 'not found' }, 404)
-}).listen(PORT, '127.0.0.1', () => console.log(`mock observatory on http://127.0.0.1:${PORT}`))
+}).listen(PORT, '127.0.0.1', () => console.log(`mock server on http://127.0.0.1:${PORT}`))

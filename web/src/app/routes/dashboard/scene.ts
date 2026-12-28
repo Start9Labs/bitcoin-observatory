@@ -7,7 +7,7 @@ import {
   output,
   signal,
 } from '@angular/core'
-import type { Pick, SceneHandle } from '@observatory/scene'
+import type { Pick, SceneHandle } from '@bitcoin-ui/scene'
 import { tuiInjectElement } from '@taiga-ui/cdk'
 import { TUI_REDUCED_MOTION } from '@taiga-ui/core'
 import { interval, take, takeWhile } from 'rxjs'
@@ -86,7 +86,7 @@ export class Scene {
         !this.canvas.ownerDocument.createElement('canvas').getContext('webgl2')
       )
         return this.failed.set(true)
-      const { createScene } = await import('@observatory/scene')
+      const { createScene } = await import('@bitcoin-ui/scene')
       if (this.destroyRef.destroyed) return
       const handle = createScene(this.canvas, this.feed, {
         reducedMotion: this.reducedMotion,

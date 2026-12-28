@@ -1,4 +1,4 @@
-import { ERA_COLORS } from '@observatory/scene/contract'
+import { ERA_COLORS } from '@bitcoin-ui/scene/contract'
 
 export const eraColor = (era: number) =>
   ERA_COLORS[Math.min(era, ERA_COLORS.length - 1)]

@@ -17,8 +17,8 @@
     "types": [],
     "paths": {
       "src/*": ["./src/*"],
-      "@observatory/scene": ["../scene/src/index.ts"],
-      "@observatory/scene/*": ["../scene/src/*"]
+      "@bitcoin-ui/scene": ["../scene/src/index.ts"],
+      "@bitcoin-ui/scene/*": ["../scene/src/*"]
     }
   },
   "files": ["src/main.ts"],

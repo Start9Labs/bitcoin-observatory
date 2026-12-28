@@ -1,6 +1,6 @@
 # Architecture
 
-Bitcoin Observatory reads one Bitcoin node over JSON-RPC and shows it in a browser: a dashboard of the node's state and a live 3D scene of the network it knows and the chain it holds.
+Start9 Bitcoin UI reads one Bitcoin node over JSON-RPC and shows it in a browser: a dashboard of the node's state and a live 3D scene of the network it knows and the chain it holds.
 
 ```
 Bitcoin node ──JSON-RPC──▶ server (one poller, in-memory state) ──HTTP + SSE──▶ browser (dashboard + scene)
@@ -8,12 +8,12 @@ Bitcoin node ──JSON-RPC──▶ server (one poller, in-memory state) ──
 
 | Directory | What it is |
 | --- | --- |
-| `server/` | The Rust binary `observatory`: the poller, the state it holds, the HTTP API, and the static file server for the built web app |
+| `server/` | The Rust binary `bitcoin-ui`: the poller, the state it holds, the HTTP API, and the static file server for the built web app |
 | `scene/` | A framework-free TypeScript library: the wire types (`src/api.ts`), the feed client (`src/feed.ts`), and the three.js scene (`src/index.ts`) |
 | `web/` | The Angular + Taiga UI app: shell, dashboard panels, and the host for the scene |
 | `mock/` | `server.mjs`, a dependency-free Node server that speaks the wire contract from synthetic data, for developing the browser side without a node |
 
-Every setting is an `OBS_*` environment variable; `README.md` § Configuration lists them.
+Every setting is an `BITCOIN_UI_*` environment variable; `README.md` § Configuration lists them.
 
 ## Wire contract
 
@@ -47,17 +47,17 @@ The server polls at its fast cadence only while at least one stream is open.
 
 ### Login
 
-Every `/api` route but the four marked answers `401` without a valid session; the web app's files need none. The server checks the password against an Argon2id hash in PHC format and keeps no copy of the password. It is given the hash in `OBS_PASSWORD_HASH`, or the password itself in `OBS_PASSWORD`, which it hashes as it starts. `observatory hash-password` prints the hash of the password in `OBS_PASSWORD`, or of the one on standard input when that is unset. With neither set, nobody can log in, and `Session.passwordHelp` carries the text of `OBS_PASSWORD_HELP` to the login page.
+Every `/api` route but the four marked answers `401` without a valid session; the web app's files need none. The server checks the password against an Argon2id hash in PHC format and keeps no copy of the password. It is given the hash in `BITCOIN_UI_PASSWORD_HASH`, or the password itself in `BITCOIN_UI_PASSWORD`, which it hashes as it starts. `bitcoin-ui hash-password` prints the hash of the password in `BITCOIN_UI_PASSWORD`, or of the one on standard input when that is unset. With neither set, nobody can log in, and `Session.passwordHelp` carries the text of `BITCOIN_UI_PASSWORD_HELP` to the login page.
 
-A session is the cookie `obs_session`: `HttpOnly`, `SameSite=Strict`, `Path=/`, 30 days, and `Secure` when the request arrived over HTTPS (`X-Forwarded-Proto: https`). It is stateless, signed with a key kept in the data directory and bound to the password hash, so sessions outlive a restart and end when the password changes.
+A session is the cookie `bitcoin_ui_session`: `HttpOnly`, `SameSite=Strict`, `Path=/`, 30 days, and `Secure` when the request arrived over HTTPS (`X-Forwarded-Proto: https`). It is stateless, signed with a key kept in the data directory and bound to the password hash, so sessions outlive a restart and end when the password changes.
 
 ### Public mode
 
-With `OBS_PUBLIC` set there is no login: every route answers anyone, `Session.public` is true, and the password variables are ignored. Login and logout return `204` without changing cookies. Everything on the page is shown as the operator sees it. Each visitor, told apart by address, is limited in how many lookups and how many streams they may have, and is answered `429` with `{"error": "…"}` and `Retry-After` beyond that.
+With `BITCOIN_UI_PUBLIC` set there is no login: every route answers anyone, `Session.public` is true, and the password variables are ignored. Login and logout return `204` without changing cookies. Everything on the page is shown as the operator sees it. Each visitor, told apart by address, is limited in how many lookups and how many streams they may have, and is answered `429` with `{"error": "…"}` and `Retry-After` beyond that.
 
 ### Address lookup
 
-A node keeps no index of addresses, so a Bitcoin address is looked up through Fulcrum, an Electrum server, named in `OBS_ELECTRUM_ADDR` as `host:port`, plaintext TCP. Unset, address lookup is off, and a search for an address answers that it is off, followed by the text of `OBS_ADDRESS_LOOKUP_HELP`. The server speaks the Electrum protocol to it: the address becomes the hash of its script, which is asked for its history and balance.
+A node keeps no index of addresses, so a Bitcoin address is looked up through Fulcrum, an Electrum server, named in `BITCOIN_UI_ELECTRUM_ADDR` as `host:port`, plaintext TCP. Unset, address lookup is off, and a search for an address answers that it is off, followed by the text of `BITCOIN_UI_ADDRESS_LOOKUP_HELP`. The server speaks the Electrum protocol to it: the address becomes the hash of its script, which is asked for its history and balance.
 
 ### Search
 
@@ -76,7 +76,7 @@ Little-endian. A 16-byte header, then `count` records of 24 bytes.
 
 | Offset | Type | Field |
 | --- | --- | --- |
-| 0 | 4 bytes | `OBSA` |
+| 0 | 4 bytes | `BUIA` |
 | 4 | u8 | format version, `1` |
 | 5 | 3 bytes | zero |
 | 8 | u32 | `count` |
@@ -98,7 +98,7 @@ The chain cache holds every block the node has validated, as chunks of `CHUNK_BL
 
 | Offset | Type | Field |
 | --- | --- | --- |
-| 0 | 4 bytes | `OBSC` |
+| 0 | 4 bytes | `BUIC` |
 | 4 | u8 | format version, `1` |
 | 5 | 3 bytes | zero |
 | 8 | u32 | start height |
@@ -137,7 +137,7 @@ An event is serialized and compressed once, and every stream sends the same byte
 
 An unreachable or warming-up node is `connecting`. Refused credentials or a call unanswered for 30 seconds is `error`. An error answer to a single call leaves the connection up. The cookie file is read again after any 401 or failed connection. If a batch fails and the same calls succeed singly, batches stay off until the server restarts.
 
-A session is its expiry time and an HMAC-SHA256 over that time and the password hash. A password given in `OBS_PASSWORD` is hashed with a salt derived from `session.key`, so that it hashes the same at every start and its sessions go on. Password checks run one at a time. Five wrong guesses in a row are allowed, then one every 12 seconds, counted across all clients because an address behind the proxy can be forged; a correct password uses up no guess.
+A session is its expiry time and an HMAC-SHA256 over that time and the password hash. A password given in `BITCOIN_UI_PASSWORD` is hashed with a salt derived from `session.key`, so that it hashes the same at every start and its sessions go on. Password checks run one at a time. Five wrong guesses in a row are allowed, then one every 12 seconds, counted across all clients because an address behind the proxy can be forged; a correct password uses up no guess.
 
 A client's request reaches the node only as a height or 64 hex digits. Searches and the block and transaction details share one queue: one lookup at a time, at least 100 ms apart. Any other search text is matched against the peers and addresses in memory, and a peer's detail comes from the poller's last list.
 
@@ -151,9 +151,9 @@ An address is decoded and its checksum verified before anything is sent; Fulcrum
 
 Past its history limit Fulcrum answers with an empty history and a wrong balance, not an error. An address with no confirmed history is therefore checked with `blockchain.scripthash.get_first_use`.
 
-In public mode a visitor is the connection's IP address, except that the connection from `OBS_TRUSTED_PROXY` can identify a visitor by the last address in `X-Forwarded-For`. An IPv6 visitor is a /64. Searches and details draw on one budget, 30 units a minute with 15 at once: block and transaction lookups and text searches cost one, and an address lookup that misses the cache costs five. A visitor may have 4 streams, and the server 2,000. Idle visitors are forgotten after about a minute.
+In public mode a visitor is the connection's IP address, except that the connection from `BITCOIN_UI_TRUSTED_PROXY` can identify a visitor by the last address in `X-Forwarded-For`. An IPv6 visitor is a /64. Searches and details draw on one budget, 30 units a minute with 15 at once: block and transaction lookups and text searches cost one, and an address lookup that misses the cache costs five. A visitor may have 4 streams, and the server 2,000. Idle visitors are forgotten after about a minute.
 
-The mempool report is built only when asked for and kept for 30 seconds, a failure for 5; requests that arrive during a build share it. It stays outside the lookup queue, because the list of transaction ids alone can be 11 MB. The server never asks for the verbose mempool: it picks 1,000 ids at random and fetches their entries 250 at a time. A node that will not give a block template leaves `nextBlock` null. With `OBS_DEBUG` set, each build logs how long the template, the id list and the entries took.
+The mempool report is built only when asked for and kept for 30 seconds, a failure for 5; requests that arrive during a build share it. It stays outside the lookup queue, because the list of transaction ids alone can be 11 MB. The server never asks for the verbose mempool: it picks 1,000 ids at random and fetches their entries 250 at a time. A node that will not give a block template leaves `nextBlock` null. With `BITCOIN_UI_DEBUG` set, each build logs how long the template, the id list and the entries took.
 
 Each network's figures are counted once, when the address book is refreshed. They count the address list, which leaves out addresses the node holds but considers stale, so they add up to less than `getaddrmaninfo` reports.
 
@@ -161,7 +161,7 @@ A halving era is counted only when asked for, from a copy of its blocks, so that
 
 ### Files
 
-| Path under `OBS_DATA_DIR` | Contents |
+| Path under `BITCOIN_UI_DATA_DIR` | Contents |
 | --- | --- |
 | `history.json` | The history samples, saved every 10 minutes and on shutdown |
 | `session.key` | The 32 random bytes that sign sessions, mode 0600, created when missing, and not at all in public mode. Replacing it ends every session |

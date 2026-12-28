@@ -1,5 +1,5 @@
 {
-  "name": "@observatory/scene",
+  "name": "@bitcoin-ui/scene",
   "private": true,
   "type": "module",
   "scripts": {

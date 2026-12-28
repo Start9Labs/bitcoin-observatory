@@ -1,7 +1,7 @@
 import { DecimalPipe } from '@angular/common'
 import { Component, computed, inject } from '@angular/core'
-import { HALVING_BLOCKS, NETWORKS } from '@observatory/scene/api'
-import type { Pick } from '@observatory/scene/contract'
+import { HALVING_BLOCKS, NETWORKS } from '@bitcoin-ui/scene/api'
+import type { Pick } from '@bitcoin-ui/scene/contract'
 import { TUI_BREAKPOINT, TuiButton, TuiHint } from '@taiga-ui/core'
 import { TuiStatus } from '@taiga-ui/kit'
 

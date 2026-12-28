@@ -1,7 +1,7 @@
 import { DecimalPipe } from '@angular/common'
 import { Component, computed, inject, input, resource } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
-import { peerDetail } from '@observatory/scene/feed'
+import { peerDetail } from '@bitcoin-ui/scene/feed'
 import { TuiChip } from '@taiga-ui/kit'
 import { TuiItemGroup, TuiList } from '@taiga-ui/layout'
 import { interval } from 'rxjs'

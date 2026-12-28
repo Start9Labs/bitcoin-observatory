@@ -54,7 +54,7 @@ fn main() {
 }
 
 fn print_password_hash() -> Result<(), Box<dyn Error>> {
-    let password = match env::var("OBS_PASSWORD") {
+    let password = match env::var("BITCOIN_UI_PASSWORD") {
         Err(env::VarError::NotPresent) => std::io::stdin()
             .lines()
             .next()
@@ -74,32 +74,35 @@ fn print_password_hash() -> Result<(), Box<dyn Error>> {
 
 #[tokio::main(worker_threads = 2)]
 async fn serve() -> Result<(), Box<dyn Error>> {
-    let data_dir = PathBuf::from(var("OBS_DATA_DIR", "/data"));
+    let data_dir = PathBuf::from(var("BITCOIN_UI_DATA_DIR", "/data"));
     let history_file = data_dir.join("history.json");
-    let url = match var("OBS_RPC_URL", "").as_str() {
+    let url = match var("BITCOIN_UI_RPC_URL", "").as_str() {
         "" => None,
         url => Some(
             url.parse()
                 .ok()
                 .filter(|url: &Uri| url.scheme_str() == Some("http"))
-                .ok_or("OBS_RPC_URL must be an address such as http://bitcoin:8332")?,
+                .ok_or("BITCOIN_UI_RPC_URL must be an address such as http://bitcoin:8332")?,
         ),
     };
-    let credentials = match (var("OBS_RPC_COOKIE_FILE", ""), var("OBS_RPC_USER", "")) {
+    let credentials = match (
+        var("BITCOIN_UI_RPC_COOKIE_FILE", ""),
+        var("BITCOIN_UI_RPC_USER", ""),
+    ) {
         (file, _) if !file.is_empty() => Credentials::CookieFile(file.into()),
         (_, user) if !user.is_empty() => {
-            Credentials::Fixed(format!("{user}:{}", var("OBS_RPC_PASSWORD", "")))
+            Credentials::Fixed(format!("{user}:{}", var("BITCOIN_UI_RPC_PASSWORD", "")))
         }
         _ => Credentials::Missing,
     };
     let rpc = rpc::Rpc::new(url, credentials);
 
     let (store, cache) = chain::Store::open(&data_dir.join("chain"))
-        .map_err(|e| format!("OBS_DATA_DIR {}: {e}", data_dir.display()))?;
-    let auth = if var("OBS_PUBLIC", "").is_empty() {
+        .map_err(|e| format!("BITCOIN_UI_DATA_DIR {}: {e}", data_dir.display()))?;
+    let auth = if var("BITCOIN_UI_PUBLIC", "").is_empty() {
         Some(auth::Auth::new(
-            &var("OBS_PASSWORD_HASH", ""),
-            &var("OBS_PASSWORD", ""),
+            &var("BITCOIN_UI_PASSWORD_HASH", ""),
+            &var("BITCOIN_UI_PASSWORD", ""),
             &data_dir.join("session.key"),
         )?)
     } else {
@@ -108,24 +111,24 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     };
     let help = |name| Some(var(name, "")).filter(|text| !text.is_empty());
     let help = state::Help {
-        password: help("OBS_PASSWORD_HELP"),
-        address_lookup: help("OBS_ADDRESS_LOOKUP_HELP"),
+        password: help("BITCOIN_UI_PASSWORD_HELP"),
+        address_lookup: help("BITCOIN_UI_ADDRESS_LOOKUP_HELP"),
     };
-    let indexer = match var("OBS_ELECTRUM_ADDR", "") {
+    let indexer = match var("BITCOIN_UI_ELECTRUM_ADDR", "") {
         server if server.is_empty() => None,
         server => Some(indexer::Indexer::new(server)),
     };
     let history = state::load_history(&history_file);
     let app = Arc::new(state::App::new(help, auth, rpc, indexer, history, cache));
-    let trusted_proxy = match var("OBS_TRUSTED_PROXY", "").as_str() {
+    let trusted_proxy = match var("BITCOIN_UI_TRUSTED_PROXY", "").as_str() {
         "" => None,
         address => Some(
             address
                 .parse::<IpAddr>()
-                .map_err(|_| "OBS_TRUSTED_PROXY must be an IP address")?,
+                .map_err(|_| "BITCOIN_UI_TRUSTED_PROXY must be an IP address")?,
         ),
     };
-    let listener = TcpListener::bind(var("OBS_LISTEN", "[::]:8080")).await?;
+    let listener = TcpListener::bind(var("BITCOIN_UI_LISTEN", "[::]:8080")).await?;
     eprintln!("listening on {}", listener.local_addr()?);
 
     tokio::spawn(chain::follow(app.clone(), store));
@@ -135,7 +138,7 @@ async fn serve() -> Result<(), Box<dyn Error>> {
 
     let router = http::router(
         app.clone(),
-        &PathBuf::from(var("OBS_WEB_DIR", "/web")),
+        &PathBuf::from(var("BITCOIN_UI_WEB_DIR", "/web")),
         trusted_proxy,
     );
     let mut stopping = app.stop.subscribe();
