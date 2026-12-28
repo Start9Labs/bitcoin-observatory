@@ -4,6 +4,8 @@ import type { Session } from '@observatory/scene/api'
 import { logout, session } from '@observatory/scene/feed'
 import { TuiNotificationService } from '@taiga-ui/core'
 
+import { statusOf } from '../utils/refusal'
+
 @Service()
 export class AuthService {
   private readonly router = inject(Router)
@@ -27,7 +29,7 @@ export class AuthService {
     try {
       return await request
     } catch (e) {
-      if (!signal?.aborted) {
+      if (!signal?.aborted && statusOf(e) === 401) {
         await this.load()
         if (!this.session()?.authenticated) await this.navigate()
       }
@@ -39,7 +41,7 @@ export class AuthService {
   async expire() {
     await this.load()
     this.session.update(
-      session => session && { ...session, authenticated: false },
+      session => session && { ...session, authenticated: session.public },
     )
     await this.navigate()
   }

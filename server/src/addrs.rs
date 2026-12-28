@@ -3,12 +3,14 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap},
+    io::Write,
     net::{IpAddr, Ipv6Addr},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
 use axum::body::Bytes;
+use flate2::{Compression, write::GzEncoder};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -63,6 +65,8 @@ pub struct AddrBook {
     /// Addresses known per network, by `NETWORKS` index.
     pub known: [u64; 5],
     networks: [NetworkDetail; 5],
+    /// `addrs.bin`, plain and gzipped, once it has been asked for.
+    packed: OnceLock<[Bytes; 2]>,
 }
 
 impl Default for AddrBook {
@@ -98,6 +102,7 @@ impl AddrBook {
             version,
             records,
             known,
+            packed: OnceLock::new(),
         }
     }
 
@@ -112,7 +117,17 @@ impl AddrBook {
         }
     }
 
-    pub fn pack(&self) -> Bytes {
+    /// `addrs.bin`, plain and gzipped.
+    pub fn packed(&self) -> &[Bytes; 2] {
+        self.packed.get_or_init(|| {
+            let plain = self.pack();
+            let mut gzipped = GzEncoder::new(vec![], Compression::default());
+            gzipped.write_all(&plain).expect("a Vec takes every write");
+            [plain, gzipped.finish().unwrap().into()]
+        })
+    }
+
+    fn pack(&self) -> Bytes {
         let mut out = Vec::with_capacity(16 + self.records.len() * 24);
         out.extend(b"OBSA\x01\0\0\0");
         out.extend((self.records.len() as u32).to_le_bytes());

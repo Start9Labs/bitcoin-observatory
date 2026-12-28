@@ -3,7 +3,6 @@
 use bech32::segwit;
 use sha2::{Digest, Sha256};
 
-#[derive(Clone)]
 pub struct Address {
     /// As Bitcoin writes it: a segwit address in lower case.
     pub text: String,

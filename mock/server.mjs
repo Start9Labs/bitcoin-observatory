@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Speaks the wire contract (ARCHITECTURE.md § Wire contract) from synthetic data.
 //
-//   node mock/server.mjs [--port 8088] [--block-seconds 30] [--peers 48] [--ibd] [--auth] [--no-password] [--signalling]
+//   node mock/server.mjs [--port 8088] [--block-seconds 30] [--peers 48] [--ibd] [--auth] [--no-password] [--public] [--signalling]
 //
 // --ibd starts the node at 35% of the chain and syncs it forward.
 // --auth requires a login; the password is `observatory`. --no-password also leaves none set.
@@ -20,7 +20,8 @@ const BLOCK_SECONDS = arg('block-seconds', 30)
 const PEER_COUNT = arg('peers', 48)
 const IBD = process.argv.includes('--ibd')
 const NO_PASSWORD = process.argv.includes('--no-password')
-const AUTH = NO_PASSWORD || process.argv.includes('--auth')
+const PUBLIC = process.argv.includes('--public')
+const AUTH = !PUBLIC && (NO_PASSWORD || process.argv.includes('--auth'))
 const INDEXER = process.argv.includes('--no-indexer') ? null : 'ElectrumX mock 1.4'
 const BITCOIN_ADDRESS = /^(bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/
 const PASSWORD = 'observatory'
@@ -783,7 +784,7 @@ createServer(async (req, res) => {
   const path = url.pathname
   let m
   const authenticated = !AUTH || (req.headers.cookie ?? '').includes(COOKIE)
-  if (path === '/api/session') return json(res, { authenticated, passwordSet: !NO_PASSWORD, passwordHelp: NO_PASSWORD ? 'Set OBS_PASSWORD and restart the server.' : null })
+  if (path === '/api/session') return json(res, { authenticated, passwordSet: !NO_PASSWORD, passwordHelp: NO_PASSWORD ? 'Set OBS_PASSWORD and restart the server.' : null, public: PUBLIC })
   if (path === '/api/health') return json(res, { status: 'ok', statusMessage: null })
   if (path === '/api/login' && req.method === 'POST') {
     const ok = !NO_PASSWORD && JSON.parse((await body(req)) || '{}').password === PASSWORD

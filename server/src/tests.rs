@@ -345,21 +345,28 @@ impl Server {
 
     async fn with_indexer(dir: &Path, url: Option<&str>, indexer: Option<String>) -> Self {
         let hash = auth::hash_password(PASSWORD).unwrap();
-        let mut server = Self::new(dir, url, &hash, indexer);
+        let mut server = Self::new(dir, url, Some(&hash), indexer);
         server.cookie = server.login(PASSWORD, "http").await.unwrap();
         server
     }
 
     fn locked(dir: &Path, url: Option<&str>, password_hash: &str) -> Self {
-        Self::new(dir, url, password_hash, None)
+        Self::new(dir, url, Some(password_hash), None)
     }
 
-    fn new(dir: &Path, url: Option<&str>, password_hash: &str, indexer: Option<String>) -> Self {
+    /// In public mode without a `password_hash`.
+    fn new(
+        dir: &Path,
+        url: Option<&str>,
+        password_hash: Option<&str>,
+        indexer: Option<String>,
+    ) -> Self {
         let rpc = rpc::Rpc::new(
             url.map(|url| url.parse().unwrap()),
             rpc::Credentials::CookieFile(dir.join("cookie")),
         );
-        let auth = auth::Auth::new(password_hash, "", &dir.join("session.key")).unwrap();
+        let auth =
+            password_hash.map(|hash| auth::Auth::new(hash, "", &dir.join("session.key")).unwrap());
         let (store, cache) = chain::Store::open(&dir.join("chain")).unwrap();
         let app = Arc::new(state::App::new(
             state::Help {
@@ -465,7 +472,10 @@ async fn follows_a_node_through_its_life() {
     node.lock().unwrap().warmup = Some("Loading block index…");
     let url = serve_node(node.clone()).await;
     let server = Server::start(&dir.0, Some(&url)).await;
-    let response = server.request("/api/stream", "gzip").await;
+    let gzipped = server.request("/api/stream", "gzip").await;
+    assert_eq!(gzipped.headers()[header::CONTENT_ENCODING], "gzip");
+    let gzipped = tokio::spawn(gzipped.into_body().collect());
+    let response = server.request("/api/stream", "br, gzip;q=0").await;
     assert_eq!(
         response.headers()[header::CONTENT_TYPE],
         "text/event-stream"
@@ -599,6 +609,13 @@ async fn follows_a_node_through_its_life() {
     while let Some(frame) = stream.body.frame().await {
         frame.unwrap();
     }
+    let gzipped = gzipped.await.unwrap().unwrap().to_bytes();
+    let mut events = String::new();
+    flate2::read::GzDecoder::new(&gzipped[..])
+        .read_to_string(&mut events)
+        .unwrap();
+    assert!(events.starts_with("event: "));
+    assert!(events.contains("event: block\ndata: {"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -644,13 +661,17 @@ async fn serves_without_a_node_or_a_web_app() {
     let web = dir.0.join("web");
     std::fs::write(web.join("index.html"), "<!doctype html>".repeat(9)).unwrap();
     std::fs::write(web.join("main-5XHWQ2KD.js"), "x").unwrap();
-    std::fs::write(web.join("favicon.ico"), "x").unwrap();
+    for name in ["favicon.ico", "chunk-B9nr-8Jt.js", "icon-variable.svg"] {
+        std::fs::write(web.join(name), "x").unwrap();
+    }
     for (path, cache) in [
         ("/", "no-cache"),
         ("/some/route", "no-cache"),
         ("/gone-5XHWQ2KD.js", "no-cache"),
         ("/favicon.ico", "no-cache"),
         ("/main-5XHWQ2KD.js", "public, max-age=31536000, immutable"),
+        ("/chunk-B9nr-8Jt.js", "public, max-age=31536000, immutable"),
+        ("/icon-variable.svg", "no-cache"),
     ] {
         let response = server.request(path, "gzip").await;
         assert_eq!(response.status(), 200, "{path}");
@@ -688,7 +709,7 @@ async fn guards_everything_but_the_open_routes() {
     }
     assert_eq!(
         server.json("/api/session").await,
-        json!({"authenticated": false, "passwordSet": true, "passwordHelp": null})
+        json!({"authenticated": false, "passwordSet": true, "passwordHelp": null, "public": false})
     );
     let unconfigured =
         json!({"status": "connecting", "statusMessage": "No Bitcoin node is configured"});
@@ -744,6 +765,7 @@ async fn guards_everything_but_the_open_routes() {
         unset.json("/api/session").await,
         json!({
             "authenticated": false, "passwordSet": false, "passwordHelp": "Ask Ann for a password.",
+            "public": false,
         })
     );
     for password in ["", PASSWORD] {
@@ -997,21 +1019,15 @@ struct Electrum {
     connections: usize,
     /// Method names, in order.
     calls: Vec<String>,
-    /// Times a script's status was worked out, as electrs would.
-    computed: usize,
-    /// Whether every request waits, on any connection.
-    stuck: bool,
 }
 
 #[derive(Clone, Copy)]
 enum Trouble {
     Error(&'static str),
     Endless,
-    /// Fulcrum past its limit.
+    /// A history past the limit.
     Empty,
-    /// No history at all, from a server without `get_first_use`.
     Unused,
-    /// A status that takes until `stuck` is cleared.
     Silence,
     /// The connection turns out to be closed.
     HangUp,
@@ -1034,7 +1050,6 @@ async fn serve_electrum(electrum: Arc<Mutex<Electrum>>) -> (String, tokio::task:
 async fn electrum_connection(mut stream: tokio::net::TcpStream, electrum: Arc<Mutex<Electrum>>) {
     let (reader, mut writer) = stream.split();
     let mut lines = BufReader::new(reader).lines();
-    let mut subscribed = false;
     while let Ok(Some(line)) = lines.next_line().await {
         let call: Value = serde_json::from_str(&line).unwrap();
         let method = call["method"].as_str().unwrap();
@@ -1048,30 +1063,15 @@ async fn electrum_connection(mut stream: tokio::net::TcpStream, electrum: Arc<Mu
                 Some(Trouble::Empty | Trouble::Unused) if method.ends_with("get_first_use") => {
                     electrum.trouble.take()
                 }
-                Some(Trouble::Endless) if method.ends_with("get_history") => {
-                    electrum.trouble.take()
-                }
-                Some(Trouble::Error(_) | Trouble::Silence) if method.ends_with(".subscribe") => {
+                Some(Trouble::Endless | Trouble::Error(_) | Trouble::Silence)
+                    if method.ends_with("get_history") =>
+                {
                     electrum.trouble.take()
                 }
                 Some(Trouble::HangUp) if method == "server.ping" => electrum.trouble.take(),
                 _ => None,
             }
         };
-        {
-            let mut electrum = electrum.lock().unwrap();
-            let needs_status = [".subscribe", "get_history", "get_balance"];
-            if !subscribed && needs_status.iter().any(|name| method.ends_with(name)) {
-                electrum.computed += 1;
-            }
-            if method.contains("subscribe") {
-                subscribed = method.ends_with(".subscribe");
-            }
-            electrum.stuck |= matches!(trouble, Some(Trouble::Silence));
-        }
-        while electrum.lock().unwrap().stuck {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
         let tx = |height: i64, n: u32| json!({"height": height, "tx_hash": format!("{n:064}")});
         let result = match method {
             "server.version" => {
@@ -1082,10 +1082,11 @@ async fn electrum_connection(mut stream: tokio::net::TcpStream, electrum: Arc<Mu
             _ if call["params"] != json!([SCRIPT_HASH]) => {
                 panic!("asked about another script: {line}")
             }
-            "blockchain.scripthash.subscribe" => json!("5c"),
-            "blockchain.scripthash.unsubscribe" => json!(true),
             "blockchain.scripthash.get_balance" => {
                 json!({"confirmed": 5_000_000_100u64, "unconfirmed": -70})
+            }
+            "blockchain.scripthash.get_first_use" if matches!(trouble, Some(Trouble::Unused)) => {
+                Value::Null
             }
             "blockchain.scripthash.get_first_use" => {
                 json!({"block_hash": "aa", "height": 1, "tx_hash": "bb"})
@@ -1101,10 +1102,8 @@ async fn electrum_connection(mut stream: tokio::net::TcpStream, electrum: Arc<Mu
         };
         let mut answer = json!({"jsonrpc": "2.0", "id": call["id"], "result": result});
         match trouble {
-            Some(Trouble::Unused) if method.ends_with("get_first_use") => {
-                answer = json!({"jsonrpc": "2.0", "id": call["id"], "error": {"code": -32601, "message": "method not found"}});
-            }
-            None | Some(Trouble::Empty | Trouble::Unused | Trouble::Silence) => {}
+            None | Some(Trouble::Empty | Trouble::Unused) => {}
+            Some(Trouble::Silence) => continue,
             Some(Trouble::Error(message)) => {
                 answer = json!({"jsonrpc": "2.0", "id": call["id"], "error": {"code": 1, "message": message}});
             }
@@ -1123,7 +1122,7 @@ async fn electrum_connection(mut stream: tokio::net::TcpStream, electrum: Arc<Mu
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn looks_addresses_up_through_an_electrum_server() {
+async fn looks_addresses_up_through_fulcrum() {
     let dir = TempDir::new("address");
     std::fs::write(dir.0.join("cookie"), "__cookie__:first").unwrap();
     let url = serve_node(Node::new(30)).await;
@@ -1147,15 +1146,12 @@ async fn looks_addresses_up_through_an_electrum_server() {
     let detail = server.json(&path).await;
     {
         let electrum = electrum.lock().unwrap();
-        assert_eq!(electrum.computed, 1);
         let lookup = [
             "server.ping",
-            "blockchain.scripthash.subscribe",
             "blockchain.scripthash.get_history",
             "blockchain.scripthash.get_balance",
-            "blockchain.scripthash.unsubscribe",
         ];
-        assert_eq!(electrum.calls[electrum.calls.len() - 5..], lookup);
+        assert_eq!(electrum.calls[electrum.calls.len() - 3..], lookup);
     }
     assert_eq!(detail["type"], "pubkeyhash");
     assert_eq!(
@@ -1184,34 +1180,24 @@ async fn looks_addresses_up_through_an_electrum_server() {
     };
     for (trouble, message) in [
         (
-            Trouble::Error("History for scripthash 8b exceeds max history 1000 with 2000 items!"),
-            "This address has too much history to look up.",
-        ),
-        (
             Trouble::Endless,
-            "This address has too much history to look up.",
-        ),
-        (
-            Trouble::Error(">100 index entries, query may take too long"),
             "This address has too much history to look up.",
         ),
         (
             Trouble::Empty,
             "This address has too much history to look up.",
         ),
-        (
-            Trouble::Error("unavailable index"),
-            "The Electrum server is still building its index.",
-        ),
+        (Trouble::Silence, "Fulcrum took too long to answer."),
         (
             Trouble::Error("disk on fire"),
-            "The Electrum server could not answer: disk on fire",
+            "Fulcrum could not answer: disk on fire",
         ),
     ] {
         forget();
         set(trouble);
         assert_eq!(failure().await, message);
         assert_eq!(server.json(&path).await, detail, "after {message}");
+        assert_eq!(server.json("/api/snapshot").await["indexer"], "fake/1.0");
     }
     forget();
     set(Trouble::Unused);
@@ -1253,7 +1239,7 @@ async fn looks_addresses_up_through_an_electrum_server() {
     serving.abort();
     let _ = serving.await;
     forget();
-    let unreachable = "The Electrum server cannot be reached. It may still be starting or syncing.";
+    let unreachable = "Fulcrum cannot be reached. It may still be starting or syncing.";
     assert_eq!(failure().await, unreachable);
     assert_eq!(
         server.search(ADDRESS).await,
@@ -1280,66 +1266,7 @@ async fn says_when_address_lookup_is_off() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn leaves_a_busy_electrum_server_alone_until_it_answers() {
-    let dir = TempDir::new("busy");
-    let electrum = Arc::new(Mutex::new(Electrum::default()));
-    let (address, _serving) = serve_electrum(electrum.clone()).await;
-    let server = Server::with_indexer(&dir.0, None, Some(address)).await;
-    server
-        .until("the indexer", |s| s["indexer"] == "fake/1.0")
-        .await;
-    let response = server.request("/api/stream", "identity").await;
-    let mut stream = Stream {
-        body: response.into_body(),
-        text: String::new(),
-    };
-    let subscriptions = || {
-        let electrum = electrum.lock().unwrap();
-        let calls = electrum.calls.iter();
-        calls.filter(|call| call.ends_with(".subscribe")).count()
-    };
-    let note = async || server.search(ADDRESS).await["note"].clone();
-
-    electrum.lock().unwrap().trouble = Some(Trouble::Silence);
-    assert_eq!(
-        note().await,
-        "This address has too much history for fake/1.0 to answer in time."
-    );
-    let busy = "The Electrum server is still busy with an earlier lookup. Try again shortly.";
-    let connections = electrum.lock().unwrap().connections;
-    for _ in 0..12 {
-        let asked = std::time::Instant::now();
-        assert_eq!(note().await, busy);
-        assert!(asked.elapsed() < Duration::from_millis(500));
-        let path = format!("/api/address/{ADDRESS}");
-        assert_eq!(server.request(&path, "identity").await.status(), 503);
-        assert_eq!(server.json("/api/snapshot").await["indexer"], "fake/1.0");
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    assert_eq!(subscriptions(), 1);
-    let probes = electrum.lock().unwrap().connections - connections;
-    assert!((1..=4).contains(&probes), "{probes}");
-
-    electrum.lock().unwrap().stuck = false;
-    for _ in 0..50 {
-        if note().await.is_null() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert_eq!(server.search(ADDRESS).await["results"][0]["txCount"], 604);
-    assert_eq!(subscriptions(), 2);
-
-    server.app.stop.send_replace(true);
-    let mut events = String::new();
-    while let Some(Ok(frame)) = stream.body.frame().await {
-        events += std::str::from_utf8(frame.data_ref().unwrap()).unwrap();
-    }
-    assert!(!events.contains("event: indexer"), "{events}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_client_that_hangs_up_does_not_abandon_the_lookup() {
+async fn a_lookup_cut_short_leaves_nothing_behind() {
     let dir = TempDir::new("hang-up");
     let electrum = Arc::new(Mutex::new(Electrum::default()));
     let (address, _serving) = serve_electrum(electrum.clone()).await;
@@ -1350,9 +1277,8 @@ async fn a_client_that_hangs_up_does_not_abandon_the_lookup() {
     electrum.lock().unwrap().trouble = Some(Trouble::Silence);
     let hasty = tokio::time::timeout(Duration::from_millis(500), server.search(ADDRESS));
     assert!(hasty.await.is_err());
-    electrum.lock().unwrap().stuck = false;
     assert_eq!(server.search(ADDRESS).await["results"][0]["txCount"], 604);
-    assert_eq!(electrum.lock().unwrap().computed, 1);
+    assert_eq!(electrum.lock().unwrap().connections, 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1521,4 +1447,217 @@ async fn signs_in_to_the_node_with_a_user_and_password() {
             "No RPC credentials for Bitcoin are configured".into()
         ))
     );
+}
+
+impl Server {
+    /// A GET through a proxy that saw it come from `visitor`.
+    async fn visit(&self, visitor: &str, path: &str) -> Response<Body> {
+        let request = Request::get(path)
+            .header("x-forwarded-for", visitor)
+            .body(Body::empty())
+            .unwrap();
+        self.router.clone().oneshot(request).await.unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn public_mode_shows_everyone_what_a_login_does() {
+    let dir = TempDir::new("public");
+    let elsewhere = TempDir::new("public-private");
+    for dir in [&dir, &elsewhere] {
+        std::fs::write(dir.0.join("cookie"), "__cookie__:first").unwrap();
+    }
+    let url = serve_node(Node::new(30)).await;
+    let server = Server::new(&dir.0, Some(&url), None, None);
+    assert!(!dir.0.join("session.key").exists());
+    let private = Server::start(&elsewhere.0, Some(&url)).await;
+    for server in [&server, &private] {
+        server
+            .until("peers and addresses", |s| {
+                s["peers"][0]["id"] == 4 && s["addrs"]["count"] == 1
+            })
+            .await;
+    }
+    for path in [
+        "/api/peer/4",
+        "/api/search?q=198.51.100.4",
+        "/api/addr/0",
+        "/api/block/3",
+        "/api/epochs",
+    ] {
+        assert_eq!(server.json(path).await, private.json(path).await, "{path}");
+    }
+    let peers = server.json("/api/snapshot").await["peers"].clone();
+    assert_eq!(peers[0]["addr"], "198.51.100.4:8333");
+
+    assert_eq!(
+        server.json("/api/session").await,
+        json!({
+            "authenticated": true, "passwordSet": false, "passwordHelp": null, "public": true,
+        })
+    );
+    for path in ["/api/login", "/api/logout"] {
+        let request = Request::post(path).body(Body::from("{}")).unwrap();
+        let response = server.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 204, "{path}");
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+    }
+    let packed = server.request("/api/addrs.bin", "gzip").await;
+    assert_eq!(packed.headers()[header::CONTENT_ENCODING], "gzip");
+    let packed = packed.into_body().collect().await.unwrap().to_bytes();
+    let mut unpacked = vec![];
+    flate2::read::GzDecoder::new(&packed[..])
+        .read_to_end(&mut unpacked)
+        .unwrap();
+    assert_eq!(unpacked, server.bytes("/api/addrs.bin").await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn public_mode_limits_each_visitor() {
+    let dir = TempDir::new("limits");
+    std::fs::write(dir.0.join("cookie"), "__cookie__:first").unwrap();
+    let url = serve_node(Node::new(30)).await;
+    let electrum = Arc::new(Mutex::new(Electrum::default()));
+    let (address, _serving) = serve_electrum(electrum.clone()).await;
+    let server = Server::new(&dir.0, Some(&url), None, Some(address));
+    server
+        .until("the chain", |s| s["chain"]["blocks"] == 29)
+        .await;
+
+    let ann = "192.0.2.200, 198.51.100.1";
+    for path in ["/api/block/3", "/api/search?q=4", "/api/search?q=satoshi"] {
+        for _ in 0..4 {
+            assert_eq!(server.visit(ann, path).await.status(), 200);
+        }
+    }
+    let mut refused = None;
+    for _ in 0..8 {
+        let response = server.visit(ann, "/api/block/5").await;
+        if response.status() == 429 {
+            refused = Some(response);
+            break;
+        }
+    }
+    let refused = refused.expect("a refusal");
+    let wait: u64 = refused.headers()[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=2).contains(&wait));
+    let body = refused.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Too many lookups. Try again in ")
+    );
+
+    for path in [
+        "/api/snapshot",
+        "/api/mempool",
+        "/api/era/0",
+        "/api/search?q=",
+        "/api/peer/4",
+    ] {
+        assert_eq!(server.visit(ann, path).await.status(), 200, "{path}");
+    }
+    assert_eq!(
+        server
+            .visit("192.0.2.200, 198.51.100.2", "/api/block/5")
+            .await
+            .status(),
+        200
+    );
+
+    let bob = "[2001:db8::7]:4711";
+    let path = format!("/api/address/{ADDRESS}");
+    for _ in 0..6 {
+        assert_eq!(server.visit(bob, &path).await.status(), 200);
+    }
+    for expected in [200, 200, 429] {
+        server.app.indexer.as_ref().unwrap().forget();
+        assert_eq!(server.visit(bob, &path).await.status(), expected);
+    }
+
+    let mut streams = vec![];
+    for _ in 0..4 {
+        let response = server.visit(ann, "/api/stream").await;
+        assert_eq!(response.status(), 200);
+        streams.push(response);
+    }
+    let fifth = server.visit(ann, "/api/stream").await;
+    assert_eq!(fifth.status(), 429);
+    assert!(fifth.headers().contains_key(header::RETRY_AFTER));
+    assert_eq!(server.visit(bob, "/api/stream").await.status(), 200);
+    streams.pop();
+    assert_eq!(server.visit(ann, "/api/stream").await.status(), 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_server_has_no_visitor_limits() {
+    let dir = TempDir::new("private");
+    std::fs::write(dir.0.join("cookie"), "__cookie__:first").unwrap();
+    let url = serve_node(Node::new(30)).await;
+    let server = Server::start(&dir.0, Some(&url)).await;
+    let snapshot = server.until("peers", |s| s["peers"][0]["id"] == 4).await;
+    assert_eq!(snapshot["peers"][0]["addr"], "198.51.100.4:8333");
+    let mut streams = vec![];
+    for _ in 0..20 {
+        assert_eq!(
+            server.search("satoshi").await["results"][0]["addr"],
+            "198.51.100.4:8333"
+        );
+        let stream = server.request("/api/stream", "identity").await;
+        assert_eq!(stream.status(), 200);
+        streams.push(stream);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refuses_lookups_once_too_many_wait() {
+    let dir = TempDir::new("busy");
+    std::fs::write(dir.0.join("cookie"), "__cookie__:first").unwrap();
+    let url = serve_node(Node::new(30)).await;
+    let electrum = Arc::new(Mutex::new(Electrum::default()));
+    let (address, _serving) = serve_electrum(electrum.clone()).await;
+    let server = Server::with_indexer(&dir.0, Some(&url), Some(address)).await;
+    server
+        .until("the chain", |s| s["chain"]["blocks"] == 29)
+        .await;
+
+    let asked = std::time::Instant::now();
+    let answers =
+        futures_util::future::join_all((0..40).map(|_| server.request("/api/block/3", "identity")))
+            .await;
+    assert!(asked.elapsed() < Duration::from_secs(5));
+    let (served, refused): (Vec<_>, Vec<_>) = answers
+        .into_iter()
+        .partition(|response| response.status() == 200);
+    assert_eq!((served.len(), refused.len()), (20, 20));
+    for response in refused {
+        assert_eq!(response.status(), 503);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "3");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            body,
+            json!({"error": "The server is busy. Try again shortly."})
+        );
+    }
+
+    let _full = server.app.lookup_room.acquire_many(20).await.unwrap();
+    for path in [
+        "/api/block/3".to_owned(),
+        format!("/api/tx/{MINED_TX}"),
+        format!("/api/address/{ADDRESS}"),
+        "/api/search?q=3".into(),
+        format!("/api/search?q={ADDRESS}"),
+    ] {
+        let response = server.request(&path, "identity").await;
+        assert_eq!(response.status(), 503, "{path}");
+        assert!(response.headers().contains_key(header::RETRY_AFTER));
+    }
+    assert_eq!(server.search("satoshi").await["results"][0]["id"], 4);
 }

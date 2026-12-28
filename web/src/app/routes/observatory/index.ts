@@ -9,7 +9,7 @@ import {
 } from '@angular/core'
 import { Router } from '@angular/router'
 import { TuiButton, TuiHint, TuiNotification, TuiTitle } from '@taiga-ui/core'
-import { TuiStatus } from '@taiga-ui/kit'
+import { TuiBadge, TuiStatus } from '@taiga-ui/kit'
 
 import { Panel } from '../../components/panel'
 import { DurationPipe, SiPipe } from '../../pipes/format'
@@ -106,6 +106,16 @@ import { Sectors } from './sectors'
               </button>
             </h1>
             <span [tuiStatus]="link().color">{{ link().label }}</span>
+            @if (auth.session()?.public) {
+              <span
+                appearance="neutral"
+                size="s"
+                tuiBadge
+                tuiHint="Anyone with the address can see this page"
+              >
+                Public
+              </span>
+            }
           </div>
           <div class="tools">
             <app-search />
@@ -125,15 +135,17 @@ import { Sectors } from './sectors'
                 Cinema mode
               </button>
             }
-            <button
-              iconStart="@tui.log-out"
-              title="Log out"
-              tuiIconButton
-              type="button"
-              (click)="auth.logout()"
-            >
-              Log out
-            </button>
+            @if (!auth.session()?.public) {
+              <button
+                iconStart="@tui.log-out"
+                title="Log out"
+                tuiIconButton
+                type="button"
+                (click)="auth.logout()"
+              >
+                Log out
+              </button>
+            }
           </div>
         </header>
 
@@ -506,6 +518,7 @@ import { Sectors } from './sectors'
     Search,
     Sectors,
     SiPipe,
+    TuiBadge,
     TuiButton,
     TuiHint,
     TuiNotification,

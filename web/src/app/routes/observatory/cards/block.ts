@@ -15,10 +15,12 @@ import {
   ShortenPipe,
   SiPipe,
 } from '../../../pipes/format'
+import { RefusalPipe } from '../../../pipes/refusal'
 import { AuthService } from '../../../services/auth.service'
 import { FeedService, NOW } from '../../../services/feed.service'
 import { SelectionService } from '../../../services/selection.service'
 import { Payee } from './payee'
+import { retryRefused } from '../../../utils/refusal'
 
 @Component({
   selector: 'app-block-card',
@@ -46,8 +48,8 @@ import { Payee } from './payee'
         </button>
       }
     </nav>
-    @if (detail.error()) {
-      <p class="g-secondary">The Observatory is not answering</p>
+    @if (detail.error(); as error) {
+      <p class="g-secondary">{{ error | refusal }}</p>
     } @else if (detail.isLoading()) {
       <tui-loader />
     } @else if (detail.value(); as block) {
@@ -265,6 +267,7 @@ import { Payee } from './payee'
   `,
   host: { class: 'g-card' },
   imports: [
+    RefusalPipe,
     BtcPipe,
     Copy,
     DatePipe,
@@ -309,6 +312,8 @@ export class BlockCard {
     loader: ({ params, abortSignal }) =>
       this.auth.guard(blockDetail(params.height, '', abortSignal), abortSignal),
   })
+
+  protected readonly retry = retryRefused(this.detail)
 
   protected open(height: number) {
     this.selection.replace({ kind: 'block', height })

@@ -5,8 +5,10 @@ mod auth;
 mod chain;
 mod detail;
 mod era;
+mod frames;
 mod http;
 mod indexer;
+mod limits;
 mod mempool;
 mod node;
 mod poller;
@@ -16,7 +18,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use std::{env, error::Error, path::PathBuf, sync::Arc, time::Duration};
+use std::{env, error::Error, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::http::Uri;
 use rpc::Credentials;
@@ -87,11 +89,16 @@ async fn serve() -> Result<(), Box<dyn Error>> {
 
     let (store, cache) = chain::Store::open(&data_dir.join("chain"))
         .map_err(|e| format!("OBS_DATA_DIR {}: {e}", data_dir.display()))?;
-    let auth = auth::Auth::new(
-        &var("OBS_PASSWORD_HASH", ""),
-        &var("OBS_PASSWORD", ""),
-        &data_dir.join("session.key"),
-    )?;
+    let auth = if var("OBS_PUBLIC", "").is_empty() {
+        Some(auth::Auth::new(
+            &var("OBS_PASSWORD_HASH", ""),
+            &var("OBS_PASSWORD", ""),
+            &data_dir.join("session.key"),
+        )?)
+    } else {
+        eprintln!("public mode: no login");
+        None
+    };
     let help = |name| Some(var(name, "")).filter(|text| !text.is_empty());
     let help = state::Help {
         password: help("OBS_PASSWORD_HELP"),
@@ -113,7 +120,11 @@ async fn serve() -> Result<(), Box<dyn Error>> {
 
     let router = http::router(app.clone(), &PathBuf::from(var("OBS_WEB_DIR", "/web")));
     let mut stopping = app.stop.subscribe();
-    let server = axum::serve(listener, router).with_graceful_shutdown(async move {
+    let server = axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
         let _ = stopping.wait_for(|stop| *stop).await;
     });
     let server = tokio::spawn(server.into_future());

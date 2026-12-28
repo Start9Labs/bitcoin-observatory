@@ -15,8 +15,10 @@ import {
   FeeRatePipe,
   SiPipe,
 } from '../../../pipes/format'
+import { RefusalPipe } from '../../../pipes/refusal'
 import { NOW } from '../../../services/feed.service'
 import { SelectionService } from '../../../services/selection.service'
+import { refresh } from '../../../utils/refusal'
 
 const REFRESH_MS = 30_000
 
@@ -25,11 +27,7 @@ const REFRESH_MS = 30_000
   template: `
     @if (selection.mempool.error(); as error) {
       <p class="g-secondary">
-        {{
-          error.cause === 503
-            ? error.message
-            : 'The Observatory is not answering'
-        }}
+        {{ error | refusal }}
       </p>
     } @else if (selection.mempool.value(); as mempool) {
       @if (!mempool.loaded) {
@@ -190,6 +188,7 @@ const REFRESH_MS = 30_000
   `,
   host: { class: 'g-card' },
   imports: [
+    RefusalPipe,
     BtcPipe,
     DecimalPipe,
     DurationPipe,
@@ -254,5 +253,5 @@ export class MempoolCard {
     REFRESH_MS,
   )
     .pipe(takeUntilDestroyed())
-    .subscribe(() => this.selection.mempool.reload())
+    .subscribe(() => refresh(this.selection.mempool))
 }

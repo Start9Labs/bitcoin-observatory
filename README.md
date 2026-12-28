@@ -2,7 +2,7 @@
 
 A live view of your own Bitcoin node: a dashboard of its sync, peers, traffic, mempool and newest blocks, and a 3D scene of the network it knows and the whole chain it holds. Click a network, a halving era, a peer, a block or the mempool to see it in detail, or search for a block, transaction, peer or address.
 
-It reads one Bitcoin node over JSON-RPC and never writes to it: it cannot change the node's settings, spend from its wallets or send anything through it. With an Electrum server (electrs or Fulcrum) beside the node, it also looks up Bitcoin addresses.
+It reads one Bitcoin node over JSON-RPC and never writes to it: it cannot change the node's settings, spend from its wallets or send anything through it. With [Fulcrum](https://github.com/cculianu/Fulcrum) beside the node, it also looks up Bitcoin addresses.
 
 It is one static binary and a folder of web files, published as the image `ghcr.io/start9labs/bitcoin-observatory` for x86_64 and aarch64. Each release also carries both as a tarball.
 
@@ -31,7 +31,8 @@ The node needs `server=1`. A pruned node works; block and transaction details th
 | `OBS_RPC_USER`, `OBS_RPC_PASSWORD` | RPC credentials, used when no cookie file is given | |
 | `OBS_PASSWORD_HASH` | The login password as an Argon2id hash, as `observatory hash-password` prints it | |
 | `OBS_PASSWORD` | The login password itself, hashed as the server starts; ignored when `OBS_PASSWORD_HASH` is set | |
-| `OBS_ELECTRUM_ADDR` | An Electrum server for address lookup, as `host:port`, plaintext TCP | off |
+| `OBS_ELECTRUM_ADDR` | Fulcrum's Electrum port for address lookup, as `host:port`, plaintext TCP | off |
+| `OBS_PUBLIC` | Any value turns on public mode: no login, and lookups and streams limited per visitor | off |
 | `OBS_LISTEN` | Address and port to serve on | `[::]:8080` |
 | `OBS_DATA_DIR` | Where the server keeps its files | `/data` |
 | `OBS_WEB_DIR` | The built web app | `/web` |
@@ -39,7 +40,9 @@ The node needs `server=1`. A pruned node works; block and transaction details th
 | `OBS_ADDRESS_LOOKUP_HELP` | Shown when an address is searched for with address lookup off: how to turn it on | |
 | `OBS_DEBUG` | Any value logs how long the heavier node calls take | |
 
-With neither password variable set, nobody can log in.
+With neither password variable set and public mode off, nobody can log in.
+
+Public mode shows anyone who can reach the page everything you see yourself: the node's version, uptime and the addresses it advertises, its mempool, and its peers with their addresses. Make the server reachable only through a proxy that passes each visitor's address in `X-Forwarded-For`: without the header every visitor shares one set of limits, and a visitor who can reach the server directly can forge it.
 
 ## Develop
 

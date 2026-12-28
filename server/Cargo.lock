@@ -471,6 +471,7 @@ dependencies = [
  "base64",
  "bech32",
  "bs58",
+ "crc32fast",
  "flate2",
  "futures-util",
  "getrandom",

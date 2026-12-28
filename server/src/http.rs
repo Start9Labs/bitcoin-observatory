@@ -2,6 +2,7 @@
 
 use std::{
     convert::Infallible,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::Path as FsPath,
     sync::{Arc, atomic::Ordering},
     time::Duration,
@@ -9,16 +10,14 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    body::{Body, Bytes},
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, request::Parts},
     middleware::{self, Next},
-    response::{
-        IntoResponse, Response, Sse,
-        sse::{Event, KeepAlive},
-    },
+    response::{IntoResponse, Response},
     routing::{any, get, post},
 };
-use futures_util::{Stream, stream};
+use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::broadcast;
@@ -30,14 +29,17 @@ use tower_http::{
 use crate::{
     address::Address,
     api::{Epochs, Network, Session},
-    auth::{Refusal, cookie},
+    auth::{Auth, Refusal, cookie},
     detail,
     era::{self, EraError},
-    indexer, mempool, search,
-    state::{self, App, now_ms},
+    frames::{Frame, GZIP_HEADER, KEEPALIVE, Trailer},
+    indexer::{self, IndexerError},
+    limits, mempool, search,
+    state::{App, BUSY, Busy, now_ms},
 };
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(15);
 const LOGIN_BYTES: usize = 4096;
 
 pub fn router(app: Arc<App>, web_dir: &FsPath) -> Router {
@@ -60,13 +62,20 @@ pub fn router(app: Arc<App>, web_dir: &FsPath) -> Router {
         .route("/api", any(not_found))
         .route("/api/{*rest}", any(not_found))
         .layer(middleware::from_fn_with_state(app.clone(), require_session));
-    Router::new()
+    let doors = if app.is_public() {
+        Router::new()
+            .route("/api/login", post(StatusCode::NO_CONTENT))
+            .route("/api/logout", post(StatusCode::NO_CONTENT))
+    } else {
+        Router::new()
+            .route(
+                "/api/login",
+                post(login).layer(DefaultBodyLimit::max(LOGIN_BYTES)),
+            )
+            .route("/api/logout", post(logout))
+    };
+    doors
         .route("/api/session", get(session))
-        .route(
-            "/api/login",
-            post(login).layer(DefaultBodyLimit::max(LOGIN_BYTES)),
-        )
-        .route("/api/logout", post(logout))
         .route("/api/health", get(health))
         .merge(gated)
         .fallback_service(
@@ -83,11 +92,72 @@ async fn not_found() -> Response {
 }
 
 async fn require_session(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
-    if app.auth.is_authenticated(request.headers()) {
+    if is_authenticated(&app, request.headers()) {
         next.run(request).await
     } else {
         refuse(StatusCode::UNAUTHORIZED, "unauthorized")
     }
+}
+
+fn is_authenticated(app: &App, headers: &HeaderMap) -> bool {
+    app.auth
+        .as_ref()
+        .is_none_or(|auth| auth.is_authenticated(headers))
+}
+
+/// Where a request came from: the address the nearest proxy saw, or the connection's own.
+struct Visitor(IpAddr);
+
+impl<S: Sync> FromRequestParts<S> for Visitor {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        let forwarded = parts
+            .headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
+            .and_then(|value| value.to_str().ok()?.rsplit(',').next())
+            .and_then(|address| {
+                let address = address.trim();
+                let with_port = address.parse().map(|address: SocketAddr| address.ip());
+                let bare = address.trim_matches(['[', ']']).parse();
+                bare.or(with_port).ok()
+            });
+        let connected = parts.extensions.get::<ConnectInfo<SocketAddr>>();
+        Ok(Self(forwarded.unwrap_or_else(|| {
+            connected.map_or(Ipv4Addr::UNSPECIFIED.into(), |info| info.0.ip())
+        })))
+    }
+}
+
+/// The refusal of a visitor to public mode who has spent too much.
+fn charge(app: &App, Visitor(address): Visitor, cost: Duration) -> Option<Response> {
+    if !app.is_public() {
+        return None;
+    }
+    let wait = app.limits.spend(address, cost).err()?.as_secs_f64().ceil();
+    let unit = if wait > 1.0 { "seconds" } else { "second" };
+    Some(too_many(
+        &format!("Too many lookups. Try again in {wait} {unit}."),
+        wait as u64,
+    ))
+}
+
+fn too_many(error: &str, retry_after: u64) -> Response {
+    refuse_for(StatusCode::TOO_MANY_REQUESTS, error, retry_after)
+}
+
+fn busy() -> Response {
+    refuse_for(StatusCode::SERVICE_UNAVAILABLE, BUSY, 3)
+}
+
+fn refuse_for(status: StatusCode, error: &str, retry_after: u64) -> Response {
+    let mut response = refuse(status, error);
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, retry_after.into());
+    response
 }
 
 fn refuse(status: StatusCode, error: &str) -> Response {
@@ -95,14 +165,13 @@ fn refuse(status: StatusCode, error: &str) -> Response {
 }
 
 async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let password_set = app.auth.as_ref().is_some_and(Auth::password_set);
+    let help = app.help.password.clone();
     no_store(Session {
-        authenticated: app.auth.is_authenticated(&headers),
-        password_set: app.auth.password_set(),
-        password_help: app
-            .help
-            .password
-            .clone()
-            .filter(|_| !app.auth.password_set()),
+        authenticated: is_authenticated(&app, &headers),
+        password_set,
+        password_help: help.filter(|_| !password_set && !app.is_public()),
+        public: app.is_public(),
     })
 }
 
@@ -116,7 +185,10 @@ async fn login(
     headers: HeaderMap,
     Json(login): Json<Login>,
 ) -> Response {
-    match app.auth.login(&login.password).await {
+    let Some(auth) = &app.auth else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    match auth.login(&login.password).await {
         Ok(session) => set_cookie(cookie(Some(&session), &headers)),
         Err(Refusal::Wrong) => refuse(StatusCode::UNAUTHORIZED, "wrong password"),
         Err(Refusal::Throttled) => refuse(StatusCode::TOO_MANY_REQUESTS, "too many attempts"),
@@ -141,8 +213,14 @@ struct Find {
     q: String,
 }
 
-async fn find(State(app): State<Arc<App>>, Query(find): Query<Find>) -> Response {
-    no_store(search::search(&app, &find.q).await)
+async fn find(State(app): State<Arc<App>>, visitor: Visitor, Query(find): Query<Find>) -> Response {
+    if let Some(refusal) = charge(&app, visitor, search::cost(&app, &find.q)) {
+        return refusal;
+    }
+    match search::search(&app, &find.q).await {
+        Ok(answer) => no_store(answer),
+        Err(Busy) => busy(),
+    }
 }
 
 fn no_store(body: impl serde::Serialize) -> Response {
@@ -163,8 +241,34 @@ async fn snapshot(State(app): State<Arc<App>>) -> Response {
     no_store(snapshot)
 }
 
-async fn addrs(State(app): State<Arc<App>>) -> Response {
-    binary(app.addrs.read().unwrap().pack(), "no-cache")
+async fn addrs(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let [plain, gzipped] = app.addrs.read().unwrap().packed().clone();
+    let gzip = takes_gzip(&headers);
+    let body = if gzip { gzipped } else { plain };
+    encoded(binary(body, "no-cache"), gzip)
+}
+
+fn takes_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|accepted| accepted.to_str().ok())
+        .flat_map(|accepted| accepted.split(','))
+        .any(|coding| {
+            let (name, weight) = coding.split_once(';').unwrap_or((coding, "q=1"));
+            let weight = weight.trim().strip_prefix("q=").map(str::parse::<f32>);
+            name.trim().eq_ignore_ascii_case("gzip") && weight != Some(Ok(0.0))
+        })
+}
+
+/// Labels a response that is already in the encoding its client takes.
+fn encoded(mut response: Response, gzip: bool) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    if gzip {
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    response
 }
 
 async fn addr(State(app): State<Arc<App>>, Path(index): Path<String>) -> Response {
@@ -178,27 +282,57 @@ async fn addr(State(app): State<Arc<App>>, Path(index): Path<String>) -> Respons
     }
 }
 
-async fn block(State(app): State<Arc<App>>, Path(height): Path<String>) -> Response {
-    match search::parse_height(&height) {
-        Some(height) => found(app.paced(detail::block(&app, height)).await).await,
-        None => not_found().await,
+async fn block(
+    State(app): State<Arc<App>>,
+    visitor: Visitor,
+    Path(height): Path<String>,
+) -> Response {
+    let Some(height) = search::parse_height(&height) else {
+        return not_found().await;
+    };
+    if let Some(refusal) = charge(&app, visitor, limits::LOOKUP) {
+        return refusal;
+    }
+    match app.paced(detail::block(&app, height)).await {
+        Ok(lookup) => found(lookup).await,
+        Err(Busy) => busy(),
     }
 }
 
-async fn transaction(State(app): State<Arc<App>>, Path(txid): Path<String>) -> Response {
+async fn transaction(
+    State(app): State<Arc<App>>,
+    visitor: Visitor,
+    Path(txid): Path<String>,
+) -> Response {
     if !search::is_hash(&txid) {
         return not_found().await;
     }
+    if let Some(refusal) = charge(&app, visitor, limits::LOOKUP) {
+        return refusal;
+    }
     let txid = txid.to_lowercase();
-    found(app.paced(detail::transaction(&app, &txid)).await).await
+    match app.paced(detail::transaction(&app, &txid)).await {
+        Ok(lookup) => found(lookup).await,
+        Err(Busy) => busy(),
+    }
 }
 
-async fn address(State(app): State<Arc<App>>, Path(address): Path<String>) -> Response {
+async fn address(
+    State(app): State<Arc<App>>,
+    visitor: Visitor,
+    Path(address): Path<String>,
+) -> Response {
     let address = Address::parse(&address).filter(|address| address.is_on(&app.chain_name()));
     let Some(address) = address else {
         return not_found().await;
     };
-    found(indexer::look_up(&app, &address).await.map(Some)).await
+    if let Some(refusal) = charge(&app, visitor, indexer::cost(&app, &address)) {
+        return refusal;
+    }
+    match indexer::look_up(&app, &address).await {
+        Err(IndexerError::Busy) => busy(),
+        lookup => found(lookup.map(Some)).await,
+    }
 }
 
 async fn mempool_detail(State(app): State<Arc<App>>) -> Response {
@@ -262,44 +396,81 @@ async fn epochs(State(app): State<Arc<App>>) -> Response {
 
 struct Watcher {
     app: Arc<App>,
-    events: broadcast::Receiver<state::Event>,
+    /// Whose limit in public mode the stream counts against.
+    visitor: Option<IpAddr>,
+    events: broadcast::Receiver<Arc<Frame>>,
     stop: tokio::sync::watch::Receiver<bool>,
+    /// What a gzipped stream has sent so far.
+    trailer: Option<Trailer>,
 }
 
 impl Drop for Watcher {
     fn drop(&mut self) {
         self.app.watchers.fetch_sub(1, Ordering::Relaxed);
+        if let Some(visitor) = self.visitor {
+            self.app.limits.close_stream(visitor);
+        }
     }
 }
 
-async fn stream(State(app): State<Arc<App>>) -> Response {
+async fn stream(
+    State(app): State<Arc<App>>,
+    Visitor(address): Visitor,
+    headers: HeaderMap,
+) -> Response {
+    let visitor = app.is_public().then_some(address);
+    if visitor.is_some_and(|visitor| !app.limits.open_stream(visitor)) {
+        return too_many(
+            "Too many pages are open. Close one, or try again in a minute.",
+            60,
+        );
+    }
+    let gzip = takes_gzip(&headers);
     let watcher = Watcher {
+        visitor,
         events: app.events.subscribe(),
         stop: app.stop.subscribe(),
+        trailer: gzip.then(Trailer::default),
         app,
     };
     watcher.app.watchers.fetch_add(1, Ordering::Relaxed);
     watcher.app.wake.notify_one();
-    (
-        [(header::CACHE_CONTROL, "no-store")],
-        Sse::new(events(watcher)).keep_alive(
-            KeepAlive::new()
-                .interval(Duration::from_secs(15))
-                .text("keepalive"),
-        ),
-    )
-        .into_response()
+    let header = gzip.then(|| Ok(Bytes::from_static(GZIP_HEADER)));
+    let body = stream::iter(header).chain(frames(watcher));
+    let response = (
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-store"),
+            // Tells nginx to pass each event on at once.
+            (HeaderName::from_static("x-accel-buffering"), "no"),
+        ],
+        Body::from_stream(body),
+    );
+    encoded(response.into_response(), gzip)
 }
 
 /// Ends when the client falls behind, so that it reconnects and reloads the snapshot.
-fn events(watcher: Watcher) -> impl Stream<Item = Result<Event, Infallible>> {
-    stream::unfold(watcher, |mut watcher| async {
-        let event = tokio::select! {
+fn frames(watcher: Watcher) -> impl Stream<Item = Result<Bytes, Infallible>> {
+    stream::unfold(Some(watcher), |watcher| async {
+        let mut watcher = watcher?;
+        let frame = tokio::select! {
             _ = watcher.stop.wait_for(|stop| *stop) => None,
-            event = watcher.events.recv() => event.ok(),
-        }?;
-        let event = Event::default().event(event.name).data(event.data);
-        Some((Ok(event), watcher))
+            event = tokio::time::timeout(KEEPALIVE_EVERY, watcher.events.recv()) => match event {
+                Ok(event) => event.ok(),
+                Err(_) => Some(Arc::new(KEEPALIVE.clone())),
+            },
+        };
+        let Some(frame) = frame else {
+            return Some((Ok(watcher.trailer.take()?.finish()), None));
+        };
+        let bytes = match &mut watcher.trailer {
+            Some(trailer) => {
+                trailer.add(&frame);
+                frame.deflated.clone()
+            }
+            None => frame.plain.clone(),
+        };
+        Some((Ok(bytes), Some(watcher)))
     })
 }
 
@@ -325,16 +496,17 @@ async fn cache_web(request: Request, next: Next) -> Response {
     response
 }
 
-/// Angular's output hashing: `main-5XHWQ2KD.js`.
+/// The build's output hashing: `main-5XHWQ2KD.js`, `chunk-B9nra8Jt.js`. A hash without a capital
+/// letter reads as a word, and its file is merely revalidated.
 fn is_hashed(path: &str) -> bool {
-    path.rsplit('/')
-        .next()
-        .and_then(|name| name.split_once('.')?.0.rsplit_once('-'))
-        .is_some_and(|(_, hash)| {
-            hash.len() == 8
-                && hash.bytes().any(|b| b.is_ascii_uppercase())
+    let name = path.rsplit('/').next().unwrap_or_default().as_bytes();
+    let stem = name.split(|b| *b == b'.').next().unwrap_or_default();
+    stem.len() < name.len()
+        && stem.split_last_chunk::<8>().is_some_and(|(before, hash)| {
+            before.last() == Some(&b'-')
+                && hash.iter().any(u8::is_ascii_uppercase)
                 && hash
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         })
 }

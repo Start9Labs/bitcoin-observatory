@@ -6,15 +6,23 @@ import { TuiItemGroup, TuiList } from '@taiga-ui/layout'
 import { Copy } from '../../../components/copy'
 import { NetworkLabel } from '../../../components/network'
 import { DurationPipe } from '../../../pipes/format'
+import { RefusalPipe } from '../../../pipes/refusal'
 import { AuthService } from '../../../services/auth.service'
 import { FeedService, NOW } from '../../../services/feed.service'
 import { SelectionService } from '../../../services/selection.service'
+import { retryRefused, statusOf } from '../../../utils/refusal'
 
 @Component({
   selector: 'app-network-address-card',
   template: `
-    @if (address.error()) {
-      <p class="g-secondary">The node no longer lists this address</p>
+    @if (address.error(); as error) {
+      <p class="g-secondary">
+        @if (statusOf(error) === 404) {
+          The node no longer lists this address
+        } @else {
+          {{ error | refusal }}
+        }
+      </p>
     } @else if (address.value(); as known) {
       <dl compact tuiList="s">
         <dt>Address</dt>
@@ -59,6 +67,7 @@ import { SelectionService } from '../../../services/selection.service'
     Copy,
     DurationPipe,
     NetworkLabel,
+    RefusalPipe,
     TuiChip,
     TuiItemGroup,
     TuiLink,
@@ -68,6 +77,7 @@ import { SelectionService } from '../../../services/selection.service'
 })
 export class NetworkAddressCard {
   private readonly auth = inject(AuthService)
+  protected readonly statusOf = statusOf
   private readonly store = inject(FeedService)
 
   protected readonly selection = inject(SelectionService)
@@ -80,6 +90,8 @@ export class NetworkAddressCard {
     loader: ({ params, abortSignal }) =>
       this.auth.guard(this.store.feed.addr(params.index), abortSignal),
   })
+
+  protected readonly retry = retryRefused(this.address)
 
   /** An inbound peer connects from a port of its own, so the port does not count. */
   protected readonly peers = computed(() => {

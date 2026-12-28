@@ -34,7 +34,7 @@ export interface Snapshot {
   peers: Peer[]
   /** Newest first, at most 24. */
   blocks: BlockSummary[]
-  /** The Electrum server answering address lookups, as it names itself; null when address lookup is off or the server cannot be reached. */
+  /** Fulcrum, answering address lookups, as it names itself; null when address lookup is off or it cannot be reached. */
   indexer: string | null
   history: History
   addrs: AddrsState
@@ -284,6 +284,8 @@ export interface Session {
   passwordSet: boolean
   /** How to set one on this platform, where the server was told (`OBS_PASSWORD_HELP`). */
   passwordHelp: string | null
+  /** The server is in public mode: there is no login, and everyone is `authenticated`. */
+  public: boolean
 }
 
 /** `GET /api/health`, which needs no login. */
@@ -296,7 +298,7 @@ export type SearchResult =
   | { kind: 'block'; height: number; hash: string; time: number; txCount: number }
   | { kind: 'peer'; id: number; addr: string; network: Network; subver: string }
   | { kind: 'address'; index: number; address: string; port: number; network: Network }
-  /** A Bitcoin address, found through the Electrum server. */
+  /** A Bitcoin address, found through Fulcrum. */
   | { kind: 'bitcoinAddress'; address: string; balance: number; txCount: number }
   | {
       kind: 'tx'
@@ -537,7 +539,7 @@ export interface NetworkDetail {
   blocks: { prefix: string; count: number }[]
 }
 
-/** `GET /api/address/<address>`: a Bitcoin address, from the Electrum server. */
+/** `GET /api/address/<address>`: a Bitcoin address, from Fulcrum. */
 export interface AddressDetail {
   address: string
   /** The script type as Bitcoin names it: `witness_v0_keyhash`, `scripthash`… */

@@ -16,10 +16,12 @@ import { TuiList } from '@taiga-ui/layout'
 
 import { Sparkline } from '../../../components/sparkline'
 import { BtcPipe, DurationPipe, SiPipe } from '../../../pipes/format'
+import { RefusalPipe } from '../../../pipes/refusal'
 import { AuthService } from '../../../services/auth.service'
 import { FeedService, NOW } from '../../../services/feed.service'
 import { SelectionService } from '../../../services/selection.service'
 import { eraColor } from '../../../utils/era'
+import { refresh, retryRefused } from '../../../utils/refusal'
 
 @Component({
   selector: 'app-era-card',
@@ -47,11 +49,7 @@ import { eraColor } from '../../../utils/era'
     }
     @if (detail.error(); as error) {
       <p class="g-secondary">
-        {{
-          error.cause === 503
-            ? error.message
-            : 'The Observatory is not answering'
-        }}
+        {{ error | refusal }}
       </p>
     } @else if (detail.value(); as detail) {
       @let blocks = detail.lastHeight - detail.firstHeight + 1;
@@ -213,6 +211,7 @@ import { eraColor } from '../../../utils/era'
   `,
   host: { class: 'g-card' },
   imports: [
+    RefusalPipe,
     BtcPipe,
     DatePipe,
     DecimalPipe,
@@ -257,6 +256,8 @@ export class EraCard {
       this.auth.guard(eraDetail(params.era, '', abortSignal), abortSignal),
   })
 
+  protected readonly retry = retryRefused(this.detail)
+
   private readonly held = computed(() =>
     this.detail.hasValue() ? this.detail.value() : null,
   )
@@ -293,7 +294,7 @@ export class EraCard {
   protected readonly refresh = effect(() => {
     this.cached()
     untracked(() => {
-      if (!this.held()?.complete) this.detail.reload()
+      if (!this.held()?.complete) refresh(this.detail)
     })
   })
 

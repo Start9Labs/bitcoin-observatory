@@ -18,18 +18,34 @@ import {
   type TxDetail,
 } from './api'
 
+/** A request the server refused: its sentence where it gave one, the status, also as `cause`, and the seconds it asked for in `Retry-After`. */
+export class Refusal extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfter: number | null,
+  ) {
+    super(message, { cause: status })
+  }
+}
+
+async function refusal(res: Response, what: string) {
+  const wait = Number(res.headers.get('retry-after'))
+  return new Refusal(
+    (await res.json().catch(() => null))?.error ?? `${what}: ${res.status}`,
+    res.status,
+    Number.isFinite(wait) && wait > 0 ? wait : null,
+  )
+}
+
 async function detail<T>(path: string, base: string, signal?: AbortSignal): Promise<T | null> {
   const res = await fetch(`${base}/api/${path}`, { signal })
   if (res.status === 404) return null
-  if (!res.ok)
-    throw new Error(
-      (await res.json().catch(() => null))?.error ?? `${path}: ${res.status}`,
-      { cause: res.status },
-    )
+  if (!res.ok) throw await refusal(res, path)
   return res.json()
 }
 
-/** Each is null for a thing the node does not have, and throws with the server's reason, the status as its cause, when it cannot answer. */
+/** Each is null for a thing the node does not have, and throws a `Refusal` when the server cannot or will not answer. */
 export const blockDetail = (height: number, base = '', signal?: AbortSignal) =>
   detail<BlockDetail>(`block/${height}`, base, signal)
 export const txDetail = (txid: string, base = '', signal?: AbortSignal) =>
@@ -70,7 +86,7 @@ export async function logout(base = ''): Promise<void> {
 
 export async function search(query: string, base = '', signal?: AbortSignal): Promise<SearchResponse> {
   const res = await fetch(`${base}/api/search?q=${encodeURIComponent(query)}`, { signal })
-  if (!res.ok) throw new Error(`search: ${res.status}`)
+  if (!res.ok) throw await refusal(res, 'search')
   return res.json()
 }
 
@@ -205,24 +221,24 @@ export function connectFeed(base = ''): Feed {
     connected = next
     for (const listener of connectionListeners) listener(next)
   }
+  let dropped = false
+  let retryMs = 3000
   const open = () => {
     source = new EventSource(`${base}/api/stream`)
-    let dropped = false
     source.onopen = () => {
       if (dropped) retrySnapshot()
       dropped = false
+      retryMs = 3000
       setConnected(true)
     }
     source.onerror = () => {
       dropped = true
       setConnected(false)
-      // A non-200 answer closes an EventSource for good.
-      if (source.readyState === EventSource.CLOSED && !closed)
-        setTimeout(() => {
-          if (closed) return
-          open()
-          retrySnapshot()
-        }, 3000)
+      // A non-200 answer closes an EventSource for good, and gives no reason: try again, more slowly each time.
+      if (source.readyState === EventSource.CLOSED && !closed) {
+        setTimeout(() => closed || open(), retryMs)
+        retryMs = Math.min(60_000, retryMs * 2)
+      }
     }
     for (const event of EVENTS)
       source.addEventListener(event, (e) => {
@@ -296,7 +312,7 @@ export function connectFeed(base = ''): Feed {
     },
     async addr(index) {
       const res = await fetch(`${base}/api/addr/${index}`)
-      if (!res.ok) throw new Error(`addr ${index}: ${res.status}`)
+      if (!res.ok) throw await refusal(res, `addr ${index}`)
       return res.json()
     },
     async chainChunk(n) {

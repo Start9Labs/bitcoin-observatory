@@ -6,6 +6,7 @@ import { TuiList } from '@taiga-ui/layout'
 
 import { Copy } from '../../../components/copy'
 import { BtcPipe, ShortenPipe } from '../../../pipes/format'
+import { RefusalPipe } from '../../../pipes/refusal'
 import { SelectionService } from '../../../services/selection.service'
 
 @Component({
@@ -13,11 +14,7 @@ import { SelectionService } from '../../../services/selection.service'
   template: `
     @if (selection.address.error(); as error) {
       <p class="g-secondary">
-        {{
-          error.cause === 503
-            ? error.message
-            : 'The Observatory is not answering'
-        }}
+        {{ error | refusal }}
       </p>
     } @else if (selection.address.value(); as known) {
       <dl compact tuiList="s">
@@ -121,6 +118,7 @@ import { SelectionService } from '../../../services/selection.service'
   `,
   host: { class: 'g-card' },
   imports: [
+    RefusalPipe,
     BtcPipe,
     Copy,
     DatePipe,

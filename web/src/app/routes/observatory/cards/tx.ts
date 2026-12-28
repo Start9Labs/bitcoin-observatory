@@ -5,6 +5,7 @@ import { TuiList } from '@taiga-ui/layout'
 
 import { Copy } from '../../../components/copy'
 import { BtcPipe, DurationPipe, FeeRatePipe } from '../../../pipes/format'
+import { RefusalPipe } from '../../../pipes/refusal'
 import { FeedService, NOW } from '../../../services/feed.service'
 import { SelectionService } from '../../../services/selection.service'
 import { Payee } from './payee'
@@ -12,8 +13,8 @@ import { Payee } from './payee'
 @Component({
   selector: 'app-tx-card',
   template: `
-    @if (selection.tx.error()) {
-      <p class="g-secondary">The Observatory is not answering</p>
+    @if (selection.tx.error(); as error) {
+      <p class="g-secondary">{{ error | refusal }}</p>
     } @else if (selection.tx.value(); as tx) {
       <dl compact tuiList="s">
         <dt>Id</dt>
@@ -158,6 +159,7 @@ import { Payee } from './payee'
   `,
   host: { class: 'g-card' },
   imports: [
+    RefusalPipe,
     BtcPipe,
     Copy,
     DatePipe,

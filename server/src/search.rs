@@ -1,7 +1,7 @@
-//! `/api/search`: blocks and transactions from the node, Bitcoin addresses from the Electrum
-//! server, peers and their addresses from memory.
+//! `/api/search`: blocks and transactions from the node, Bitcoin addresses from Fulcrum,
+//! peers and their addresses from memory.
 
-use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
@@ -9,10 +9,11 @@ use serde_json::json;
 use crate::{
     address::Address,
     api::*,
-    indexer,
+    indexer::{self, IndexerError},
+    limits,
     node::{Header, IndexInfo, satoshis},
     rpc::{Rpc, RpcResult, optional},
-    state::App,
+    state::{App, Busy},
 };
 
 const MAX_QUERY: usize = 100;
@@ -78,7 +79,17 @@ struct Fees {
     base: f64,
 }
 
-pub async fn search(app: &Arc<App>, q: &str) -> SearchResponse {
+/// What a search costs a visitor of public mode.
+pub fn cost(app: &App, q: &str) -> Duration {
+    match Address::parse(q.trim()) {
+        Some(address) if address.is_on(&app.chain_name()) => indexer::cost(app, &address),
+        Some(_) => Duration::ZERO,
+        None if matches!(Query::parse(q), Query::Nothing) => Duration::ZERO,
+        None => limits::LOOKUP,
+    }
+}
+
+pub async fn search(app: &App, q: &str) -> Result<SearchResponse, Busy> {
     if let Some(address) = Address::parse(q.trim()) {
         return by_address(app, &address).await;
     }
@@ -88,31 +99,32 @@ pub async fn search(app: &Arc<App>, q: &str) -> SearchResponse {
             results: search_memory(app, &text),
             note: None,
         }),
-        Query::Height(height) => app.paced(block_at(&app.rpc, height)).await,
-        Query::Hash(hash) => app.paced(by_hash(&app.rpc, &hash)).await,
+        Query::Height(height) => app.paced(block_at(&app.rpc, height)).await?,
+        Query::Hash(hash) => app.paced(by_hash(&app.rpc, &hash)).await?,
     };
-    found.unwrap_or_else(|e| SearchResponse {
+    Ok(found.unwrap_or_else(|e| SearchResponse {
         results: vec![],
         note: Some(e.to_string()),
-    })
+    }))
 }
 
-async fn by_address(app: &Arc<App>, address: &Address) -> SearchResponse {
+async fn by_address(app: &App, address: &Address) -> Result<SearchResponse, Busy> {
     if !address.is_on(&app.chain_name()) {
-        return SearchResponse::default();
+        return Ok(SearchResponse::default());
     }
-    match indexer::look_up(app, address).await {
+    Ok(match indexer::look_up(app, address).await {
         Ok(detail) => SearchResult::BitcoinAddress {
             address: detail.address,
             balance: detail.balance,
             tx_count: detail.tx_count,
         }
         .into(),
+        Err(IndexerError::Busy) => return Err(Busy),
         Err(e) => SearchResponse {
             results: vec![],
             note: Some(e.to_string()),
         },
-    }
+    })
 }
 
 fn block(header: Header) -> SearchResponse {

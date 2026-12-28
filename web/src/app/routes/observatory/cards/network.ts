@@ -8,9 +8,11 @@ import { TuiList } from '@taiga-ui/layout'
 import { Copy } from '../../../components/copy'
 import { Tally } from '../../../components/tally'
 import { ShortenPipe, SiPipe } from '../../../pipes/format'
+import { RefusalPipe } from '../../../pipes/refusal'
 import { AuthService } from '../../../services/auth.service'
 import { FeedService } from '../../../services/feed.service'
 import { SelectionService } from '../../../services/selection.service'
+import { retryRefused } from '../../../utils/refusal'
 
 const IPV4_NOTE =
   'The disc is the whole IPv4 address space. The large empty wedge is 224.0.0.0 to 255.255.255.255: multicast and reserved addresses, which no node can use. Smaller holes are private and special-purpose ranges: 0/8 and 10/8, and 127/8 as a thin arc on the inner rim. Other gaps are assigned, often as large blocks held by single organisations, but hold few or no known nodes.'
@@ -76,8 +78,8 @@ const span = (seconds: number) =>
 
     <section>
       <h3>Addresses this node knows</h3>
-      @if (detail.error()) {
-        <p class="g-secondary">The Observatory is not answering</p>
+      @if (detail.error(); as error) {
+        <p class="g-secondary">{{ error | refusal }}</p>
       } @else if (known(); as known) {
         @if (known.known) {
           <dl compact tuiList="s">
@@ -175,6 +177,7 @@ const span = (seconds: number) =>
   `,
   host: { class: 'g-card' },
   imports: [
+    RefusalPipe,
     Copy,
     DecimalPipe,
     PercentPipe,
@@ -264,6 +267,8 @@ export class NetworkCard {
         abortSignal,
       ),
   })
+
+  protected readonly retry = retryRefused(this.detail)
 
   protected readonly known = computed(() =>
     this.detail.hasValue() ? this.detail.value() : null,
