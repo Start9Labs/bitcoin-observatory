@@ -8,6 +8,7 @@
 // --public takes precedence over both.
 // --signalling adds a soft fork that miners are signalling for.
 // --no-indexer turns address lookup off.
+// --no-txindex leaves out the node's transaction index, so that it only finds transactions in its mempool.
 
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -24,6 +25,7 @@ const NO_PASSWORD = process.argv.includes('--no-password')
 const PUBLIC = process.argv.includes('--public')
 const AUTH = !PUBLIC && (NO_PASSWORD || process.argv.includes('--auth'))
 const INDEXER = process.argv.includes('--no-indexer') ? null : 'Fulcrum mock 1.4'
+const TXINDEX = !process.argv.includes('--no-txindex')
 const BITCOIN_ADDRESS = /^(bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/
 const PASSWORD = 'bitcoin-ui'
 const COOKIE = 'bitcoin_ui_session=mock'
@@ -352,7 +354,7 @@ const chain = () => {
     warnings: [],
     backgroundValidation: null,
     indexes: [
-      { name: 'txindex', synced: !syncing, height: syncing ? Math.max(0, validated - 1200) : validated },
+      ...(TXINDEX ? [{ name: 'txindex', synced: !syncing, height: syncing ? Math.max(0, validated - 1200) : validated }] : []),
       { name: 'basic block filter index', synced: !syncing, height: validated },
     ],
     staleTips: [975_625, 974_400, 966_210, 951_877, 940_031]
@@ -581,6 +583,16 @@ const body = (req) =>
     req.on('end', () => resolve(text))
   })
 
+/** The height that mines each waiting transaction, those whose id starts with 0: two blocks after it is first asked for. */
+const minedAt = new Map()
+const txHeight = (txid) => {
+  if (!txid.startsWith('0')) return parseInt(txid.slice(0, 6), 16) % Math.floor(TIP_AT_START * 0.35)
+  if (!minedAt.has(txid)) minedAt.set(txid, validated + 2)
+  return minedAt.get(txid) <= validated ? minedAt.get(txid) : null
+}
+
+const findsTx = (txid) => !txid.startsWith('ff') && (TXINDEX || txHeight(txid) === null)
+
 const txResult = (txid, height) => ({
   kind: 'tx',
   txid,
@@ -649,7 +661,7 @@ const blockDetail = (h) => {
 }
 
 const txDetail = (txid) => {
-  const height = txid.startsWith('0') ? null : parseInt(txid.slice(0, 6), 16) % Math.floor(TIP_AT_START * 0.35)
+  const height = txHeight(txid)
   return {
     txid,
     wtxid: hex(32),
@@ -765,9 +777,9 @@ const searchFor = (q) => {
     const lower = q.toLowerCase()
     const known = blocks.find((b) => b.hash === lower)
     if (known) return { results: [blockResult(known.height)], note: null }
-    if (lower.startsWith('ff'))
+    if (!findsTx(lower))
       return { results: [], note: 'This node keeps no transaction index, so only transactions in its mempool can be found.' }
-    return { results: [txResult(lower, lower.startsWith('0') ? null : parseInt(lower.slice(0, 6), 16) % validated)], note: null }
+    return { results: [txResult(lower, txHeight(lower))], note: null }
   }
   if (q.length < 3) return { results: [], note: null }
   const needle = q.toLowerCase()
@@ -814,7 +826,7 @@ createServer(async (req, res) => {
   if ((m = path.match(/^\/api\/block\/(\d+)$/)))
     return Number(m[1]) <= validated ? json(res, blockDetail(Number(m[1]))) : json(res, { error: 'not found' }, 404)
   if ((m = path.match(/^\/api\/tx\/([0-9a-f]{64})$/)))
-    return m[1].startsWith('ff') ? json(res, { error: 'not found' }, 404) : json(res, txDetail(m[1]))
+    return findsTx(m[1]) ? json(res, txDetail(m[1])) : json(res, { error: 'not found' }, 404)
   if ((m = path.match(/^\/api\/address\/([0-9A-Za-z]+)$/))) {
     if (!BITCOIN_ADDRESS.test(m[1])) return json(res, { error: 'not found' }, 404)
     return INDEXER ? json(res, addressDetail(m[1])) : json(res, { error: 'Address lookup is off.' }, 503)

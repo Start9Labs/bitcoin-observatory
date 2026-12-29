@@ -17,6 +17,7 @@ import { Panel } from '../../components/panel'
 import { DurationPipe, SiPipe } from '../../pipes/format'
 import { AuthService } from '../../services/auth.service'
 import { FeedService } from '../../services/feed.service'
+import { MinedService } from '../../services/mined.service'
 import { SelectionService } from '../../services/selection.service'
 import { isPressing, isTyping } from '../../utils/typing'
 import { Details } from './details'
@@ -41,11 +42,26 @@ import { Sectors } from './sectors'
       (hovered)="selection.hovered.set($event)"
       (picked)="selection.choose($event)"
     ></canvas>
-    <ng-template #orbit>
+    <ng-template #controls>
+      @if (mined.audible) {
+        <button
+          appearance="glass"
+          tuiIconButton
+          type="button"
+          [iconStart]="mined.silent() ? '@tui.volume-x' : '@tui.volume-2'"
+          [tuiHint]="
+            mined.silent()
+              ? 'Play a sound when an open transaction is mined'
+              : 'Mute the sound for a mined transaction'
+          "
+          (click)="mined.toggle()"
+        >
+          {{ mined.silent() ? 'Unmute' : 'Mute' }}
+        </button>
+      }
       @if (scene.handle()) {
         <button
           appearance="glass"
-          class="orbit"
           tuiIconButton
           type="button"
           [iconStart]="scene.orbiting() ? '@tui.pause' : '@tui.play'"
@@ -117,7 +133,7 @@ import { Sectors } from './sectors'
           </div>
         }
         <div class="corner">
-          <ng-container [ngTemplateOutlet]="orbit" />
+          <ng-container [ngTemplateOutlet]="controls" />
           <button
             iconStart="@tui.minimize"
             tuiIconButton
@@ -207,16 +223,20 @@ import { Sectors } from './sectors'
               </div>
             }
           }
-          @if (scene.handle()) {
+          @if (scene.handle() || scene.failed()) {
             <div class="foot">
               @if (
-                store.answering() && (store.backfill() || store.verifying())
+                scene.handle() &&
+                store.answering() &&
+                (store.backfill() || store.verifying())
               ) {
                 <div tuiCardLarge class="history">
                   <ng-container [ngTemplateOutlet]="progress" />
                 </div>
               }
-              <ng-container [ngTemplateOutlet]="orbit" />
+              <div class="corner">
+                <ng-container [ngTemplateOutlet]="controls" />
+              </div>
             </div>
           }
         </div>
@@ -313,8 +333,7 @@ import { Sectors } from './sectors'
 
       > header,
       [tuiCardLarge],
-      [tuiNotification],
-      .orbit {
+      [tuiNotification] {
         pointer-events: auto;
       }
     }
@@ -432,10 +451,6 @@ import { Sectors } from './sectors'
       inline-size: 100%;
       margin-block-start: auto;
 
-      .orbit {
-        margin-inline-start: auto;
-      }
-
       /* Beside the chain, which stands in the middle, where there is room. */
       .history {
         margin-inline-start: max(0px, 50% - 22rem);
@@ -483,14 +498,14 @@ import { Sectors } from './sectors'
       padding: 4rem 2rem 2rem;
       background: linear-gradient(transparent, var(--tui-background-base));
       pointer-events: none;
+    }
 
-      .corner {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        margin-inline-start: auto;
-        pointer-events: auto;
-      }
+    .corner {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-inline-start: auto;
+      pointer-events: auto;
     }
 
     :host-context(tui-root._mobile) {
@@ -573,7 +588,7 @@ import { Sectors } from './sectors'
     '(document:keydown.space)': 'space($event)',
     '(document:fullscreenchange)': 'onFullscreen()',
   },
-  providers: [FeedService, SelectionService],
+  providers: [FeedService, SelectionService, MinedService],
   imports: [
     ChainProgress,
     Blocks,
@@ -608,6 +623,7 @@ export default class Dashboard {
 
   protected readonly store = inject(FeedService)
   protected readonly selection = inject(SelectionService)
+  protected readonly mined = inject(MinedService)
   protected readonly auth = inject(AuthService)
   protected readonly isTyping = isTyping
   protected readonly links = {

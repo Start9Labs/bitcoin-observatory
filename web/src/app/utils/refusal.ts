@@ -6,7 +6,7 @@ import { timer } from 'rxjs'
 export const statusOf = (error: unknown) =>
   error instanceof Refusal ? error.status : null
 
-function canRetry(error: unknown): error is Refusal {
+export function canRetry(error: unknown): error is Refusal {
   return (
     error instanceof Refusal &&
     (error.status === 429 ||

@@ -1,12 +1,13 @@
 import { DatePipe, DecimalPipe } from '@angular/common'
 import { Component, computed, inject } from '@angular/core'
-import { TuiLink, TuiLoader } from '@taiga-ui/core'
+import { TuiButton, TuiLink, TuiLoader } from '@taiga-ui/core'
 import { TuiList } from '@taiga-ui/layout'
 
 import { Copy } from '../../../components/copy'
 import { BtcPipe, DurationPipe, FeeRatePipe } from '../../../pipes/format'
 import { RefusalPipe } from '../../../pipes/refusal'
 import { FeedService, NOW } from '../../../services/feed.service'
+import { MinedService } from '../../../services/mined.service'
 import { SelectionService } from '../../../services/selection.service'
 import { Payee } from './payee'
 
@@ -16,6 +17,25 @@ import { Payee } from './payee'
     @if (selection.tx.error(); as error) {
       <p class="g-secondary">{{ error | refusal }}</p>
     } @else if (selection.tx.value(); as tx) {
+      @if (tx.height === null) {
+        @if (untold(); as reason) {
+          <p class="g-secondary">{{ reason }}</p>
+        } @else if (mined.audible && !mined.muted()) {
+          @if (mined.allowed()) {
+            <p class="g-secondary">You will hear a sound when it is mined</p>
+          } @else {
+            <button
+              appearance="primary"
+              iconStart="@tui.volume-x"
+              tuiButton
+              type="button"
+              (click)="mined.toggle()"
+            >
+              Turn on sound for when it is mined
+            </button>
+          }
+        }
+      }
       <dl compact tuiList="s">
         <dt>Id</dt>
         <dd [appCopy]="tx.txid"></dd>
@@ -157,6 +177,11 @@ import { Payee } from './payee'
       <p class="g-secondary">{{ missing() }}</p>
     }
   `,
+  styles: `
+    [tuiButton] {
+      margin-block-start: 0.5rem;
+    }
+  `,
   host: { class: 'g-card' },
   imports: [
     RefusalPipe,
@@ -167,6 +192,7 @@ import { Payee } from './payee'
     DurationPipe,
     FeeRatePipe,
     Payee,
+    TuiButton,
     TuiLink,
     TuiList,
     TuiLoader,
@@ -176,7 +202,17 @@ export class TxCard {
   private readonly store = inject(FeedService)
 
   protected readonly selection = inject(SelectionService)
+  protected readonly mined = inject(MinedService)
   protected readonly now = inject(NOW)
+
+  /** Why this page cannot tell when the transaction is mined. */
+  protected readonly untold = computed((chain = this.store.chain()) => {
+    const index = chain?.indexes.find(({ name }) => name === 'txindex')
+    if (!chain || index?.synced) return ''
+    return index
+      ? 'This node is still building its transaction index, so this page cannot tell yet when it is mined'
+      : 'This node keeps no transaction index, so this page cannot tell when it is mined'
+  })
 
   protected readonly missing = computed(() =>
     this.store.chain()?.indexes.some(({ name }) => name === 'txindex')

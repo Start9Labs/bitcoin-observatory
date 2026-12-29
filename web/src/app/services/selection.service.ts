@@ -54,6 +54,15 @@ export class SelectionService {
 
   readonly nested = computed(() => this.trail().length > 1)
 
+  /** The transactions among the open card and those it was reached through. */
+  readonly txids = computed(
+    () =>
+      this.trail()
+        .filter(selected => selected.kind === 'tx')
+        .map(({ txid }) => txid),
+    { equal: (a, b) => String(a) === String(b) },
+  )
+
   readonly tx = resource({
     params: (_, selected = this.selected()) =>
       selected?.kind === 'tx' ? selected.txid : undefined,
