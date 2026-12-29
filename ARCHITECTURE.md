@@ -53,7 +53,7 @@ A session is the cookie `bitcoin_ui_session`: `HttpOnly`, `SameSite=Strict`, `Pa
 
 ### Public mode
 
-With `BITCOIN_UI_PUBLIC` set there is no login: every route answers anyone, `Session.public` is true, and the password variables are ignored. Login and logout return `204` without changing cookies. Everything on the page is shown as the operator sees it. Each visitor, told apart by address, is limited in how many lookups and how many streams they may have, and is answered `429` with `{"error": "…"}` and `Retry-After` beyond that.
+With `BITCOIN_UI_PUBLIC` set to `true` there is no login: every route answers anyone, `Session.public` is true, and the password variables are ignored. Login and logout return `204` without changing cookies. Everything on the page is shown as the operator sees it. Each visitor, told apart by address, is limited in how many lookups and how many streams they may have, and is answered `429` with `{"error": "…"}` and `Retry-After` beyond that.
 
 ### Address lookup
 
