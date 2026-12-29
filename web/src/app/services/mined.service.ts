@@ -35,6 +35,7 @@ import { canRetry, refresh, retryRefused } from '../utils/refusal'
 import { minedSound, readySound } from '../utils/sounds'
 import { AuthService } from './auth.service'
 import { FeedService } from './feed.service'
+import { MinedWatch, type WatchedTx } from './mined-watch'
 import { SelectionService } from './selection.service'
 
 const MUTED = 'bitcoin-ui/muted'
@@ -60,10 +61,10 @@ export class MinedService {
   private readonly store = inject(FeedService)
   private readonly selection = inject(SelectionService)
 
-  /** The open transactions seen in the mempool, and whether each has been mined since. */
+  /** The open transactions seen in the mempool. */
   private readonly watched = linkedSignal<
     readonly string[],
-    ReadonlyMap<string, boolean>
+    ReadonlyMap<string, WatchedTx>
   >({
     source: this.selection.txids,
     computation: (txids, previous) =>
@@ -75,42 +76,38 @@ export class MinedService {
   /** One for the life of the page: Safari plays only through one that a click has started. */
   private readonly audio = player()
   private sound = Subscription.EMPTY
-  private playing: Sound | null = null
 
-  /** Those not mined yet behind the open card, whose own transaction `SelectionService` reads again. */
+  /** Those behind the open card, whose own transaction `SelectionService` reads again. The mined ones stay in, since a change here cancels the read under way. */
   private readonly behind = computed(
     (selected = this.selection.selected()) =>
-      [...this.watched()]
-        .filter(
-          ([txid, mined]) =>
-            !mined && !(selected?.kind === 'tx' && selected.txid === txid),
-        )
-        .map(([txid]) => txid),
+      [...this.watched().keys()].filter(
+        txid => !(selected?.kind === 'tx' && selected.txid === txid),
+      ),
     { equal: (a, b) => String(a) === String(b) },
   )
 
   private readonly tip = computed(() => this.store.blocks()[0]?.hash)
-  /** The tip when the open transaction was last asked for, and when each was last read. */
+  /** The tip when the open transaction was last asked for. */
   private askedAt?: string
-  private readonly readAt = new Map<string, string | undefined>()
+  private readonly watch = new MinedWatch()
 
   /** Reads each once a block, one after another, so that a refusal costs only what is left to read. */
   private readonly reading = resource({
     params: () => {
       const tip = this.tip()
-      return tip ? { tip, txids: this.behind() } : undefined
+      return tip && this.indexed() ? { tip, txids: this.behind() } : undefined
     },
     loader: async ({ params: { tip, txids }, abortSignal }) => {
       let failure: unknown
       for (const txid of txids) {
-        if (this.readAt.get(txid) === tip) continue
+        const watched = this.watched().get(txid)
+        if (!watched || watched.mined || watched.readAt === tip) continue
         try {
           const tx = await this.auth.guard(
             txDetail(txid, '', abortSignal),
             abortSignal,
           )
-          this.readAt.set(txid, tip)
-          if (tx) this.check(tx)
+          this.check(txid, tx, tip)
         } catch (error) {
           if (abortSignal.aborted || canRetry(error)) throw error
           failure = error
@@ -123,16 +120,19 @@ export class MinedService {
 
   protected readonly retry = retryRefused(this.reading)
 
+  private readonly anyMined = computed(() =>
+    [...this.watched().values()].some(({ mined }) => mined),
+  )
+
   protected readonly effects = [
     effect(() => {
       if (this.selection.tx.isLoading()) this.askedAt = untracked(this.tip)
     }),
     effect(() => {
       const tx = this.selection.tx.hasValue() ? this.selection.tx.value() : null
-      if (tx && this.indexed())
+      if (tx)
         untracked(() => {
-          this.readAt.set(tx.txid, this.askedAt)
-          this.check(tx)
+          this.check(tx.txid, tx, this.askedAt)
           // A block that arrived meanwhile may hold it.
           if (tx.height === null && this.askedAt !== this.tip())
             refresh(this.selection.tx)
@@ -147,7 +147,7 @@ export class MinedService {
       })
     }),
     effect(onCleanup => {
-      if (![...this.watched().values()].includes(true)) return
+      if (!this.anyMined()) return
       const title = this.title.getTitle()
       this.title.setTitle(`Mined – ${title}`)
       onCleanup(() => this.title.setTitle(title))
@@ -202,16 +202,14 @@ export class MinedService {
 
   private play(sound: Sound) {
     const { audio } = this
-    if (!audio || this.playing === sound) return
+    if (!audio) return
     this.sound.unsubscribe()
-    this.playing = sound
     void audio.resume()
     const out = new GainNode(audio)
     out.connect(audio.destination)
     this.sound = timer(sound(audio, out) * 1000)
       .pipe(
         finalize(() => {
-          this.playing = null
           out.disconnect()
           void audio.suspend()
         }),
@@ -219,13 +217,12 @@ export class MinedService {
       .subscribe()
   }
 
-  private check({ txid, height }: TxDetail) {
+  private check(txid: string, tx: TxDetail | null, readAt?: string) {
     // A read can outlast the card it was for.
     if (!this.selection.txids().includes(txid)) return
-    const mined = height !== null
-    const before = this.watched().get(txid)
-    if (before === mined || (mined && before === undefined)) return
-    this.watched.update(watched => new Map(watched).set(txid, mined))
-    if (mined && !this.silent()) this.play(minedSound)
+    const seen = this.watch.observe(this.watched().get(txid), tx, readAt)
+    if (!seen) return
+    this.watched.update(watched => new Map(watched).set(txid, seen.state))
+    if (seen.sound && !this.silent()) this.play(minedSound)
   }
 }

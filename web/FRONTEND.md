@@ -45,9 +45,10 @@ Same-origin `/api`, through the functions of `@bitcoin-ui/scene/feed` alone.
   `select` opens a card afresh, `follow` opens one from inside another, `back` returns. The `Scene`
   directive turns its `pick` into calls on the scene; nothing else calls `focus` or `home`.
 - `MinedService` follows each open transaction it has seen in the mempool, those `back` returns to
-  included, while the node has its transaction index. When one is mined, it puts "Mined" in the tab's
-  title and plays `minedSound`, unless `localStorage` says it is muted or the browser still blocks
-  sound. In the mock, a transaction whose id starts with 0 is mined two blocks after it is first
+  included, and reads them once a block while the node has its transaction index. When one gets a
+  confirmation, it puts "Mined" in the tab's title and plays `minedSound`, once for each block, unless
+  `localStorage` says it is muted or the browser still blocks sound. `MinedWatch` makes those
+  decisions. In the mock, a transaction whose id starts with 0 is mined two blocks after it is first
   opened.
 
 ## Shared libraries
@@ -58,7 +59,7 @@ it. Types, constants and the feed client come from `@bitcoin-ui/scene/api`, `/co
 
 ## Verify
 
-`npm run check`, `npm run format:check`, `npm run build`.
+`npm run check` (types, and the tests of `MinedWatch`), `npm run format:check`, `npm run build`.
 
 ## Rules
 

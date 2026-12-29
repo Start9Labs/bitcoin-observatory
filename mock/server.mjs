@@ -778,7 +778,7 @@ const searchFor = (q) => {
     const known = blocks.find((b) => b.hash === lower)
     if (known) return { results: [blockResult(known.height)], note: null }
     if (!findsTx(lower))
-      return { results: [], note: 'This node keeps no transaction index, so only transactions in its mempool can be found.' }
+      return { results: [], note: TXINDEX ? null : 'This node keeps no transaction index, so only transactions in its mempool can be found.' }
     return { results: [txResult(lower, txHeight(lower))], note: null }
   }
   if (q.length < 3) return { results: [], note: null }
