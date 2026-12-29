@@ -155,7 +155,7 @@ export class MinedService {
   ]
 
   /** Without its transaction index, a node cannot find a transaction once it is mined. */
-  private readonly indexed = computed(() =>
+  readonly indexed = computed(() =>
     this.store
       .chain()
       ?.indexes.some(({ name, synced }) => name === 'txindex' && synced),

@@ -20,7 +20,7 @@ import { Payee } from './payee'
       @if (tx.height === null) {
         @if (untold(); as reason) {
           <p class="g-secondary">{{ reason }}</p>
-        } @else if (mined.audible && !mined.muted()) {
+        } @else if (mined.indexed() && mined.audible && !mined.muted()) {
           @if (mined.allowed()) {
             <p class="g-secondary">You will hear a sound when it is mined</p>
           } @else {
