@@ -32,7 +32,7 @@ The node needs `server=1`. A pruned node works; block and transaction details th
 | `BITCOIN_UI_PASSWORD_HASH` | The login password as an Argon2id hash, as `bitcoin-ui hash-password` prints it | |
 | `BITCOIN_UI_PASSWORD` | The login password itself, hashed as the server starts; ignored when `BITCOIN_UI_PASSWORD_HASH` is set | |
 | `BITCOIN_UI_ELECTRUM_ADDR` | Fulcrum's Electrum port for address lookup, as `host:port`, plaintext TCP | off |
-| `BITCOIN_UI_PUBLIC` | Any nonempty value turns on public mode: no login, and lookups and streams limited per visitor | off |
+| `BITCOIN_UI_PUBLIC` | `true` turns on public mode: no login, and lookups and streams limited per visitor. The server refuses to start on anything but `true` or `false` | `false` |
 | `BITCOIN_UI_TRUSTED_PROXY` | IP address of the reverse proxy allowed to supply `X-Forwarded-For` for public-mode limits | use the connection address |
 | `BITCOIN_UI_LISTEN` | Address and port to serve on | `[::]:8080` |
 | `BITCOIN_UI_DATA_DIR` | Where the server keeps its files | `/data` |

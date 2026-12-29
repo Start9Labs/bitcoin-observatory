@@ -99,15 +99,17 @@ async fn serve() -> Result<(), Box<dyn Error>> {
 
     let (store, cache) = chain::Store::open(&data_dir.join("chain"))
         .map_err(|e| format!("BITCOIN_UI_DATA_DIR {}: {e}", data_dir.display()))?;
-    let auth = if var("BITCOIN_UI_PUBLIC", "").is_empty() {
-        Some(auth::Auth::new(
+    let auth = match var("BITCOIN_UI_PUBLIC", "false").as_str() {
+        "false" => Some(auth::Auth::new(
             &var("BITCOIN_UI_PASSWORD_HASH", ""),
             &var("BITCOIN_UI_PASSWORD", ""),
             &data_dir.join("session.key"),
-        )?)
-    } else {
-        eprintln!("public mode: no login");
-        None
+        )?),
+        "true" => {
+            eprintln!("public mode: no login");
+            None
+        }
+        _ => return Err("BITCOIN_UI_PUBLIC must be true or false".into()),
     };
     let help = |name| Some(var(name, "")).filter(|text| !text.is_empty());
     let help = state::Help {
