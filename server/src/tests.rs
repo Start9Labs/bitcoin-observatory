@@ -28,7 +28,7 @@ use crate::{
     api::History,
     auth, chain, http,
     indexer::{self, Indexer},
-    poller, rpc, state,
+    parse_public, poller, rpc, state,
 };
 
 const PASSWORD: &str = "a fine password";
@@ -1464,6 +1464,17 @@ impl Server {
             .body(Body::empty())
             .unwrap();
         self.router.clone().oneshot(request).await.unwrap()
+    }
+}
+
+#[test]
+fn only_true_turns_public_mode_on() {
+    assert_eq!(parse_public("true"), Ok(true));
+    for value in ["", "false"] {
+        assert_eq!(parse_public(value), Ok(false));
+    }
+    for value in ["1", "0", "TRUE", "true "] {
+        assert!(parse_public(value).is_err(), "{value:?}");
     }
 }
 

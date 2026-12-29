@@ -41,6 +41,14 @@ fn var(name: &str, default: &str) -> String {
         .unwrap_or(default.into())
 }
 
+fn parse_public(value: &str) -> Result<bool, &'static str> {
+    match value {
+        "true" => Ok(true),
+        "" | "false" => Ok(false),
+        _ => Err("BITCOIN_UI_PUBLIC must be true or false"),
+    }
+}
+
 fn main() {
     let result = match env::args().nth(1).as_deref() {
         None => serve(),
@@ -99,17 +107,15 @@ async fn serve() -> Result<(), Box<dyn Error>> {
 
     let (store, cache) = chain::Store::open(&data_dir.join("chain"))
         .map_err(|e| format!("BITCOIN_UI_DATA_DIR {}: {e}", data_dir.display()))?;
-    let auth = match var("BITCOIN_UI_PUBLIC", "false").as_str() {
-        "false" => Some(auth::Auth::new(
+    let auth = if parse_public(&var("BITCOIN_UI_PUBLIC", ""))? {
+        eprintln!("public mode: no login");
+        None
+    } else {
+        Some(auth::Auth::new(
             &var("BITCOIN_UI_PASSWORD_HASH", ""),
             &var("BITCOIN_UI_PASSWORD", ""),
             &data_dir.join("session.key"),
-        )?),
-        "true" => {
-            eprintln!("public mode: no login");
-            None
-        }
-        _ => return Err("BITCOIN_UI_PUBLIC must be true or false".into()),
+        )?)
     };
     let help = |name| Some(var(name, "")).filter(|text| !text.is_empty());
     let help = state::Help {
