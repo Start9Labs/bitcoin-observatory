@@ -31,8 +31,9 @@ None; strings are English literals.
 
 Same-origin `/api`, through the functions of `@bitcoin-ui/scene/feed` alone.
 
-- `AuthService` holds the `Session`. The `''` route matches the dashboard when it is
-  authenticated, as everyone is in public mode, and the login page otherwise, so every login or logout re-runs the match.
+- `AuthService` holds the `Session`. The dashboard's route matches when it is authenticated, as
+  everyone is in public mode. Otherwise the login page answers any path and leaves it in the URL, so
+  that the login goes on to a link; logging out goes back to `/`. Every login or logout re-runs the match.
 - A `resource` over a lookup goes through `AuthService.guard`, pairs with `retryRefused` to wait out
   a `429` or a `503` with `Retry-After`, and shows its error through the `refusal` pipe. A periodic
   reload calls `refresh`.
@@ -59,7 +60,8 @@ it. Types, constants and the feed client come from `@bitcoin-ui/scene/api`, `/co
 
 - The app's `mobile` breakpoint is 960px, set by `TUI_MEDIA`: below it the two rails leave no room
   for the scene.
-- Cinema mode lives in the URL (`?cinema=1`); which panels are open lives in
-  `localStorage`.
+- Cinema mode (`?cinema=1`) and the open transaction or Bitcoin address (`/tx/<id>`,
+  `/address/<address>`) live in the URL. Only the path segments select a card.
+  Which panels are open lives in `localStorage`.
 - A page-wide key handler ignores a press for which `isTyping` is true.
 - The page must work with no scene: `Scene.failed` switches it to a two-column dashboard.
