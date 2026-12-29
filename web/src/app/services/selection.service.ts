@@ -8,9 +8,12 @@ import {
   signal,
   untracked,
 } from '@angular/core'
+import { ActivatedRoute, Router } from '@angular/router'
 import type { Pick } from '@bitcoin-ui/scene/contract'
 import { addressDetail, mempoolDetail, txDetail } from '@bitcoin-ui/scene/feed'
+import { interval, take } from 'rxjs'
 
+import { fromLink, toLink } from '../utils/link'
 import { isAwaitingRetry, refresh, retryRefused } from '../utils/refusal'
 import { AuthService } from './auth.service'
 import { FeedService } from './feed.service'
@@ -21,6 +24,8 @@ export type Selected =
   | { kind: 'bitcoinAddress'; address: string }
 
 const TRAIL = 20
+const LOOK_AGAIN_MS = 10_000
+const LOOKS = 12
 
 const isSector = ({ kind }: Selected) => kind === 'network' || kind === 'era'
 
@@ -29,6 +34,7 @@ const isSector = ({ kind }: Selected) => kind === 'network' || kind === 'era'
 export class SelectionService {
   private readonly auth = inject(AuthService)
   private readonly store = inject(FeedService)
+  private readonly router = inject(Router)
 
   private readonly addrsVersion = computed(
     () => this.store.state()?.addrs.version,
@@ -124,6 +130,34 @@ export class SelectionService {
         refresh(this.address)
       })
   })
+
+  /** The open transaction, while the node does not know it. */
+  private readonly unknown = computed((selected = this.selected()) =>
+    selected?.kind === 'tx' && this.tx.hasValue() && !this.tx.value()
+      ? selected.txid
+      : null,
+  )
+
+  /** One just sent may still be on its way to the node. After these looks, it is read again at each block. */
+  protected readonly lookAgain = effect(onCleanup => {
+    if (!this.unknown()) return
+    const looks = interval(LOOK_AGAIN_MS)
+      .pipe(take(LOOKS))
+      .subscribe(() => refresh(this.tx))
+    onCleanup(() => looks.unsubscribe())
+  })
+
+  /** Keeps the page's address on the open card, for a reload or a login to come back to. */
+  protected readonly link = effect(() => {
+    void this.router.navigate(toLink(this.selected()), {
+      queryParamsHandling: 'preserve',
+      replaceUrl: true,
+    })
+  })
+
+  constructor() {
+    this.select(fromLink(inject(ActivatedRoute).snapshot.params))
+  }
 
   select(next: Selected | null) {
     this.trail.set(next ? [next] : [])

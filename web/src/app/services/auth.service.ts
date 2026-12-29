@@ -58,11 +58,12 @@ export class AuthService {
         .subscribe()
       return
     }
-    await this.enter()
+    await this.load()
+    await this.navigate('/')
   }
 
-  private navigate() {
-    return this.router.navigateByUrl(this.router.url, {
+  private navigate(url = this.router.url) {
+    return this.router.navigateByUrl(url, {
       onSameUrlNavigation: 'reload',
       replaceUrl: true,
     })

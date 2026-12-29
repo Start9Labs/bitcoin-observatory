@@ -22,6 +22,10 @@ Open `http://127.0.0.1:8080` and log in with the password. The server speaks pla
 
 The node needs `server=1`. A pruned node works; block and transaction details then cover what the node still has, and a confirmed transaction is found by id only with `txindex=1`. The first time it connects, the server reads every block's header from the node to draw the chain, which takes a while and goes easy on the node.
 
+## Links
+
+`/tx/<transaction id>` and `/address/<address>` open the page on that transaction or address, after the login if one is needed. These are the paths wallets use for a block explorer, so with the page's address set as the block explorer in a wallet such as Sparrow, its transactions open here.
+
 ## Configuration
 
 | Variable | Meaning | Default |

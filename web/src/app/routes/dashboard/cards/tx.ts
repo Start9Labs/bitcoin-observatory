@@ -151,7 +151,7 @@ import { Payee } from './payee'
           <dd [appCopy]="tx.wtxid"></dd>
         </dl>
       </section>
-    } @else if (selection.tx.isLoading()) {
+    } @else if (selection.tx.status() === 'loading' || !store.chain()) {
       <tui-loader />
     } @else {
       <p class="g-secondary">{{ missing() }}</p>
@@ -173,14 +173,13 @@ import { Payee } from './payee'
   ],
 })
 export class TxCard {
-  private readonly store = inject(FeedService)
-
+  protected readonly store = inject(FeedService)
   protected readonly selection = inject(SelectionService)
   protected readonly now = inject(NOW)
 
   protected readonly missing = computed(() =>
     this.store.chain()?.indexes.some(({ name }) => name === 'txindex')
-      ? 'This node does not know the transaction'
+      ? 'This node does not know the transaction. One just sent can take a moment to reach it, and will then show here.'
       : 'This node keeps no transaction index, so it can only show transactions in its mempool',
   )
 }
