@@ -53,6 +53,9 @@ export class SelectionService {
   })
 
   readonly selected = computed(() => this.trail().at(-1) ?? null)
+  private readonly txid = computed((selected = this.selected()) =>
+    selected?.kind === 'tx' ? selected.txid : undefined,
+  )
   /** What the pointer is over in the scene. */
   readonly hovered = signal<Pick | null>(null)
   /** What a control under the pointer or the keyboard stands for. */
@@ -61,8 +64,7 @@ export class SelectionService {
   readonly nested = computed(() => this.trail().length > 1)
 
   readonly tx = resource({
-    params: (_, selected = this.selected()) =>
-      selected?.kind === 'tx' ? selected.txid : undefined,
+    params: this.txid,
     loader: ({ params, abortSignal }) =>
       this.auth.guard(txDetail(params, '', abortSignal), abortSignal),
   })
@@ -131,19 +133,26 @@ export class SelectionService {
       })
   })
 
-  /** The open transaction, while the node does not know it. */
-  private readonly unknown = computed((selected = this.selected()) =>
-    selected?.kind === 'tx' && this.tx.hasValue() && !this.tx.value()
-      ? selected.txid
-      : null,
+  private readonly txMissing = computed(
+    () => this.tx.hasValue() && this.tx.value() === null,
   )
+
+  /** The open transaction, once the node has not known it. Kept through refusals, so that each opening gets one round of looks. */
+  private readonly retryTxid = linkedSignal<
+    string | undefined,
+    string | undefined
+  >({
+    source: this.txid,
+    computation: (txid, previous) =>
+      previous?.value === txid || this.txMissing() ? txid : undefined,
+  })
 
   /** One just sent may still be on its way to the node. After these looks, it is read again at each block. */
   protected readonly lookAgain = effect(onCleanup => {
-    if (!this.unknown()) return
+    if (!this.retryTxid()) return
     const looks = interval(LOOK_AGAIN_MS)
       .pipe(take(LOOKS))
-      .subscribe(() => refresh(this.tx))
+      .subscribe(() => this.txMissing() && refresh(this.tx))
     onCleanup(() => looks.unsubscribe())
   })
 
@@ -156,7 +165,7 @@ export class SelectionService {
   })
 
   constructor() {
-    this.select(fromLink(inject(ActivatedRoute).snapshot.params))
+    this.select(fromLink(inject(ActivatedRoute).snapshot.url))
   }
 
   select(next: Selected | null) {

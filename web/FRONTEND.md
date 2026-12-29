@@ -61,6 +61,7 @@ it. Types, constants and the feed client come from `@bitcoin-ui/scene/api`, `/co
 - The app's `mobile` breakpoint is 960px, set by `TUI_MEDIA`: below it the two rails leave no room
   for the scene.
 - Cinema mode (`?cinema=1`) and the open transaction or Bitcoin address (`/tx/<id>`,
-  `/address/<address>`) live in the URL; which panels are open lives in `localStorage`.
+  `/address/<address>`) live in the URL. Only the path segments select a card.
+  Which panels are open lives in `localStorage`.
 - A page-wide key handler ignores a press for which `isTyping` is true.
 - The page must work with no scene: `Scene.failed` switches it to a two-column dashboard.

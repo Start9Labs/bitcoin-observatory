@@ -1,26 +1,22 @@
-import type { Params, UrlMatchResult, UrlSegment } from '@angular/router'
+import type { UrlSegment } from '@angular/router'
 
 import type { Selected } from '../services/selection.service'
 
-/** Matches the page itself, `/tx/<id>` and `/address/<address>`: the paths wallets use for a block explorer. */
-export function matchCard(consumed: UrlSegment[]): UrlMatchResult | null {
-  const [kind, id] = consumed
-  if (!kind) return { consumed }
-  return consumed.length === 2 && ['tx', 'address'].includes(kind.path)
-    ? { consumed, posParams: { [kind.path]: id } }
-    : null
-}
+const TX_PATH = 'tx'
+const ADDRESS_PATH = 'address'
 
-export const fromLink = ({ tx, address }: Params): Selected | null =>
-  /^[\da-f]{64}$/i.test(tx)
-    ? { kind: 'tx', txid: tx.toLowerCase() }
-    : address
-      ? { kind: 'bitcoinAddress', address }
-      : null
+export function fromLink(segments: readonly UrlSegment[]): Selected | null {
+  if (segments.length !== 2) return null
+  const [{ path }, { path: id }] = segments
+  if (path === TX_PATH && /^[\da-f]{64}$/i.test(id))
+    return { kind: 'tx', txid: id.toLowerCase() }
+  if (path === ADDRESS_PATH) return { kind: 'bitcoinAddress', address: id }
+  return null
+}
 
 export const toLink = (selected: Selected | null) =>
   selected?.kind === 'tx'
-    ? ['/tx', selected.txid]
+    ? ['/', TX_PATH, selected.txid]
     : selected?.kind === 'bitcoinAddress'
-      ? ['/address', selected.address]
+      ? ['/', ADDRESS_PATH, selected.address]
       : ['/']
