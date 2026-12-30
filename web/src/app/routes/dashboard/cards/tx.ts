@@ -14,21 +14,22 @@ import { Payee } from './payee'
 @Component({
   selector: 'app-tx-card',
   template: `
+    @let txindex = store.txindexStatus();
     @if (selection.tx.error(); as error) {
       <p class="g-secondary">{{ error | refusal }}</p>
     } @else if (selection.tx.value(); as tx) {
       @if (tx.height === null) {
-        @if (store.txindex() === null) {
+        @if (txindex === 'missing') {
           <p class="g-secondary">
             This node keeps no transaction index, so this page cannot tell when
             it is mined
           </p>
-        } @else if (store.txindex()?.synced === false) {
+        } @else if (txindex === 'building') {
           <p class="g-secondary">
             This node is still building its transaction index, so this page
             cannot tell yet when it is mined
           </p>
-        } @else if (store.txindex() && mined.audible && !mined.muted()) {
+        } @else if (txindex === 'ready' && mined.audible && !mined.muted()) {
           @if (mined.allowed()) {
             <p class="g-secondary">You will hear a sound when it is mined</p>
           } @else {
@@ -183,7 +184,7 @@ import { Payee } from './payee'
       <tui-loader />
     } @else {
       <p class="g-secondary">
-        @if (store.txindex() === null) {
+        @if (txindex === 'missing') {
           This node keeps no transaction index, so it can only show transactions
           in its mempool
         } @else {

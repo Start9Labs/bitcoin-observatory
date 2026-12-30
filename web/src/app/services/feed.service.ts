@@ -59,11 +59,12 @@ export class FeedService {
   readonly indexer = computed(() => this.state()?.indexer)
   readonly history = computed(() => this.state()?.history)
 
-  /** Undefined until the node has answered, null when it keeps none. */
-  readonly txindex = computed(
-    (chain = this.chain()) =>
-      chain && (chain.indexes.find(({ name }) => name === 'txindex') ?? null),
-  )
+  readonly txindexStatus = computed((chain = this.chain()) => {
+    if (!chain) return 'unknown'
+    const index = chain.indexes.find(({ name }) => name === 'txindex')
+    if (!index) return 'missing'
+    return index.synced ? 'ready' : 'building'
+  })
 
   readonly answering = computed(() => this.state()?.status === 'ok')
 

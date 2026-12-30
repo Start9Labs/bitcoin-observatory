@@ -90,7 +90,7 @@ export class MinedService {
   private readonly reading = resource({
     params: () => {
       const tip = this.tip()
-      return tip && this.store.txindex()?.synced
+      return tip && this.store.txindexStatus() === 'ready'
         ? { tip, txids: this.behind() }
         : undefined
     },

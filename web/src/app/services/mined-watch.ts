@@ -10,7 +10,7 @@ type Read = Pick<TxDetail, 'height' | 'confirmations' | 'blockHash'>
 
 /** Decides from each read of a transaction whether it has been mined, and whether that calls for a sound. */
 export class MinedWatch {
-  /** Those found while muted included. */
+  /** Reserves one cue per block across retries, including while muted. */
   private readonly announced = new Set<string>()
 
   observe(
