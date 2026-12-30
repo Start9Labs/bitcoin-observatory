@@ -1,8 +1,10 @@
 import type { TxDetail } from '@bitcoin-ui/scene/api'
 
 export interface Watch {
+  /** Its transaction and when it was added, which tells it from an earlier watch of the same one. */
+  readonly id: string
   readonly txid: string
-  /** When it was added, in unix milliseconds; tells it from an earlier watch of the same transaction. */
+  /** Unix milliseconds. */
   readonly since: number
   /** The block that holds it; null until it is mined. */
   readonly block: { readonly height: number; readonly hash: string } | null
@@ -33,10 +35,10 @@ export function rings(
   rung: Set<string>,
 ) {
   let ring = false
-  for (const { since, block } of after) {
+  for (const { id, block } of after) {
     if (!block || rung.has(block.hash)) continue
     rung.add(block.hash)
-    ring ||= before.some(watch => watch.since === since)
+    ring ||= before.some(watch => watch.id === id)
   }
   return ring
 }

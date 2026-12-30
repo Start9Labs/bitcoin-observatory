@@ -3,9 +3,9 @@ import { test } from 'node:test'
 
 import { afterRead, rings } from './watches.ts'
 
-const waiting = since => ({ txid: 'a', since, block: null, missing: false })
-const mined = (since, hash) => ({
-  ...waiting(since),
+const waiting = id => ({ id, block: null, missing: false })
+const mined = (id, hash) => ({
+  ...waiting(id),
   block: { height: 7, hash },
 })
 const read = (blockHash, confirmations) => ({

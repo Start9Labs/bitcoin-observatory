@@ -36,11 +36,10 @@ import { AuthService } from './auth.service'
 import { FeedService } from './feed.service'
 import { afterRead, rings, type Watch } from './watches'
 
-/** Each has a key of its own, so that two tabs never overwrite each other's changes. */
-const PREFIX = 'bitcoin-ui/watching/'
-
-const parse = (stored?: string | null): Watch | null =>
-  JSON.parse(stored || 'null')
+/** When each transaction was added, by its id. Only the user's own clicks write here. */
+const ADDED = 'bitcoin-ui/watching/'
+/** What the last lookup found, by the watch's id. Written late, it cannot bring back a removed watch. */
+const FOUND = 'bitcoin-ui/found/'
 
 /** Null where the browser has Web Audio turned off. */
 function player() {
@@ -69,14 +68,13 @@ export class WatchingService {
   private sound = Subscription.EMPTY
 
   /** Tells of additions and removals alone, since a change here cancels the read under way. */
-  private readonly added = computed(
-    () => this.watches().map(({ since }) => since),
-    { equal: (a, b) => String(a) === String(b) },
-  )
+  private readonly added = computed(() => this.watches().map(({ id }) => id), {
+    equal: (a, b) => String(a) === String(b),
+  })
 
   private readonly tip = computed(() => this.store.blocks()[0]?.hash)
   /** The tip when each was last asked for. */
-  private readonly readAt = new Map<number, string>()
+  private readonly readAt = new Map<string, string>()
 
   /** Reads each once a block, one after another, so that a refusal costs only what is left to read. */
   private readonly reading = resource({
@@ -88,18 +86,22 @@ export class WatchingService {
     },
     loader: async ({ params: { tip, added }, abortSignal }) => {
       let failure: unknown
-      for (const since of added) {
-        const watch = this.watches().find(watch => watch.since === since)
-        if (!watch || watch.block || this.readAt.get(since) === tip) continue
+      for (const id of added) {
+        const watch = this.watches().find(watch => watch.id === id)
+        if (!watch || watch.block || this.readAt.get(id) === tip) continue
         try {
           const tx = await this.auth.guard(
             txDetail(watch.txid, '', abortSignal),
             abortSignal,
           )
-          this.readAt.set(since, tip)
-          // Another tab may have removed it during the read.
-          const stored = parse(this.storage?.getItem(PREFIX + watch.txid))
-          if (stored?.since === since) this.save(afterRead(stored, tx))
+          this.readAt.set(id, tip)
+          // Another tab may have found it mined during the read.
+          this.sync()
+          const current = this.watches().find(watch => watch.id === id)
+          if (!current) continue
+          const { block, missing } = afterRead(current, tx)
+          this.storage?.setItem(FOUND + id, JSON.stringify({ block, missing }))
+          this.sync()
         } catch (error) {
           if (abortSignal.aborted || canRetry(error)) throw error
           failure = error
@@ -134,7 +136,9 @@ export class WatchingService {
     'storage',
   )
     .pipe(
-      filter(({ key }) => !key || key.startsWith(PREFIX)),
+      filter(
+        ({ key }) => !key || key.startsWith(ADDED) || key.startsWith(FOUND),
+      ),
       takeUntilDestroyed(),
     )
     .subscribe(() => this.sync())
@@ -167,6 +171,7 @@ export class WatchingService {
 
   constructor() {
     rings([], this.watches(), this.rung)
+    this.forget()
     inject(DestroyRef).onDestroy(() => {
       this.sound.unsubscribe()
       void this.audio?.close()
@@ -179,27 +184,45 @@ export class WatchingService {
 
   /** Plays the sound, so that the user knows what to listen for. */
   add(txid: string) {
-    this.save({ txid, since: Date.now(), block: null, missing: false })
+    this.storage?.setItem(ADDED + txid, String(Date.now()))
+    this.sync()
     this.play()
   }
 
   remove(txid: string) {
-    this.storage?.removeItem(PREFIX + txid)
+    this.storage?.removeItem(ADDED + txid)
     this.sync()
+    this.forget()
     if (!this.watches().length) this.sound.unsubscribe()
   }
 
-  private load() {
+  private keys(prefix: string) {
     return Object.keys(this.storage ?? {})
-      .filter(key => key.startsWith(PREFIX))
-      .map(key => parse(this.storage?.getItem(key)))
-      .filter(watch => !!watch)
+      .filter(key => key.startsWith(prefix))
+      .map(key => key.slice(prefix.length))
+  }
+
+  private load(): readonly Watch[] {
+    return this.keys(ADDED)
+      .map(txid => {
+        const since = Number(this.storage?.getItem(ADDED + txid))
+        const id = `${txid}/${since}`
+        const found = this.storage?.getItem(FOUND + id)
+        return {
+          id,
+          txid,
+          since,
+          ...(found ? JSON.parse(found) : { block: null, missing: false }),
+        }
+      })
       .sort((a, b) => a.since - b.since)
   }
 
-  private save(watch: Watch) {
-    this.storage?.setItem(PREFIX + watch.txid, JSON.stringify(watch))
-    this.sync()
+  /** Clears what was found for watches that are gone. */
+  private forget() {
+    for (const id of this.keys(FOUND))
+      if (!this.watches().some(watch => watch.id === id))
+        this.storage?.removeItem(FOUND + id)
   }
 
   private sync() {

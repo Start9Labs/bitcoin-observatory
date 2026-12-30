@@ -11,7 +11,7 @@ import { WatchingService } from '../../../services/watching.service'
   selector: 'app-watching',
   template: `
     @let txindex = store.txindexStatus();
-    @for (watch of watching.list(); track watch.txid) {
+    @for (watch of watching.list(); track watch.id) {
       <div tuiCell="s">
         <span tuiTitle>
           <button
