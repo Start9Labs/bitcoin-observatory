@@ -5,10 +5,9 @@ import { AuthService } from './services/auth.service'
 
 export const routes: Routes = [
   {
-    path: '',
+    path: '**',
     canMatch: [() => !!inject(AuthService).session()?.authenticated],
     loadComponent: () => import('./routes/dashboard'),
   },
-  { path: '', loadComponent: () => import('./routes/login') },
-  { path: '**', redirectTo: '' },
+  { path: '**', loadComponent: () => import('./routes/login') },
 ]
