@@ -2,34 +2,41 @@ import type { TxDetail } from '@bitcoin-ui/scene/api'
 
 export interface Watch {
   readonly txid: string
+  /** When it was added, in unix milliseconds; tells it from an earlier watch of the same transaction. */
+  readonly since: number
   /** The block that holds it; null until it is mined. */
-  readonly height: number | null
+  readonly block: { readonly height: number; readonly hash: string } | null
   /** Whether the node could not find it when last asked. */
   readonly missing: boolean
 }
 
-export const isMined = ({ height }: Watch) => height !== null
-
 export function afterRead(
   watch: Watch,
-  tx: Pick<TxDetail, 'height' | 'confirmations'> | null,
+  tx: Pick<TxDetail, 'height' | 'confirmations' | 'blockHash'> | null,
 ): Watch {
-  if (isMined(watch)) return watch
+  if (watch.block) return watch
   return {
-    txid: watch.txid,
+    ...watch,
     // Bitcoin still names the block of a transaction it holds only in a stale one, with no confirmations.
-    height: tx && tx.confirmations > 0 ? tx.height : null,
+    block:
+      tx?.blockHash && tx.height !== null && tx.confirmations > 0
+        ? { height: tx.height, hash: tx.blockHash }
+        : null,
     missing: !tx,
   }
 }
 
-/** Whether a waiting transaction has been mined, in a block that no earlier one already rang for. */
-export function rings(before: readonly Watch[], after: readonly Watch[]) {
-  const rung = new Set(before.map(({ height }) => height))
-  return after.some(
-    watch =>
-      isMined(watch) &&
-      !rung.has(watch.height) &&
-      before.some(({ txid }) => txid === watch.txid),
-  )
+/** Whether a watched transaction has been mined, in a block that is not in `rung`, which gains it. */
+export function rings(
+  before: readonly Watch[],
+  after: readonly Watch[],
+  rung: Set<string>,
+) {
+  let ring = false
+  for (const { since, block } of after) {
+    if (!block || rung.has(block.hash)) continue
+    rung.add(block.hash)
+    ring ||= before.some(watch => watch.since === since)
+  }
+  return ring
 }

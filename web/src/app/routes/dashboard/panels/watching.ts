@@ -23,10 +23,10 @@ import { WatchingService } from '../../../services/watching.service'
           >
             {{ watch.txid | shorten: 20 }}
           </button>
-          @if (watch.height !== null) {
+          @if (watch.block; as block) {
             <span tuiSubtitle>
               <span class="g-positive">
-                Mined in block {{ watch.height | number }}
+                Mined in block {{ block.height | number }}
               </span>
             </span>
           } @else {

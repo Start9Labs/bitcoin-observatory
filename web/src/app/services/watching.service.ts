@@ -34,12 +34,13 @@ import { canRetry, refresh, retryRefused } from '../utils/refusal'
 import { minedSound } from '../utils/sounds'
 import { AuthService } from './auth.service'
 import { FeedService } from './feed.service'
-import { afterRead, isMined, rings, type Watch } from './watches'
+import { afterRead, rings, type Watch } from './watches'
 
-const KEY = 'bitcoin-ui/watching'
+/** Each has a key of its own, so that two tabs never overwrite each other's changes. */
+const PREFIX = 'bitcoin-ui/watching/'
 
-const parse = (stored?: string | null): readonly Watch[] =>
-  JSON.parse(stored || '[]')
+const parse = (stored?: string | null): Watch | null =>
+  JSON.parse(stored || 'null')
 
 /** Null where the browser has Web Audio turned off. */
 function player() {
@@ -59,46 +60,46 @@ export class WatchingService {
   private readonly document = inject(DOCUMENT)
   private readonly store = inject(FeedService)
 
-  private readonly watches = signal(parse(this.storage?.getItem(KEY)))
+  private readonly watches = signal(this.load())
+  /** The hashes of the blocks that have rung, or were stored as mined before the page opened. */
+  private readonly rung = new Set<string>()
 
   /** One for the life of the page: Safari plays only through one that a click has started. */
   private readonly audio = player()
   private sound = Subscription.EMPTY
 
-  /** The mined ones stay in, since a change here cancels the read under way. */
-  private readonly txids = computed(
-    () => this.watches().map(({ txid }) => txid),
+  /** Tells of additions and removals alone, since a change here cancels the read under way. */
+  private readonly added = computed(
+    () => this.watches().map(({ since }) => since),
     { equal: (a, b) => String(a) === String(b) },
   )
 
   private readonly tip = computed(() => this.store.blocks()[0]?.hash)
   /** The tip when each was last asked for. */
-  private readonly readAt = new Map<string, string>()
+  private readonly readAt = new Map<number, string>()
 
   /** Reads each once a block, one after another, so that a refusal costs only what is left to read. */
   private readonly reading = resource({
     params: () => {
       const tip = this.tip()
       return tip && this.store.txindexStatus() === 'ready'
-        ? { tip, txids: this.txids() }
+        ? { tip, added: this.added() }
         : undefined
     },
-    loader: async ({ params: { tip, txids }, abortSignal }) => {
+    loader: async ({ params: { tip, added }, abortSignal }) => {
       let failure: unknown
-      for (const txid of txids) {
-        const watch = this.find(txid)
-        if (!watch || isMined(watch) || this.readAt.get(txid) === tip) continue
+      for (const since of added) {
+        const watch = this.watches().find(watch => watch.since === since)
+        if (!watch || watch.block || this.readAt.get(since) === tip) continue
         try {
           const tx = await this.auth.guard(
-            txDetail(txid, '', abortSignal),
+            txDetail(watch.txid, '', abortSignal),
             abortSignal,
           )
-          this.readAt.set(txid, tip)
-          this.save(
-            this.watches().map(watch =>
-              watch.txid === txid ? afterRead(watch, tx) : watch,
-            ),
-          )
+          this.readAt.set(since, tip)
+          // Another tab may have removed it during the read.
+          const stored = parse(this.storage?.getItem(PREFIX + watch.txid))
+          if (stored?.since === since) this.save(afterRead(stored, tx))
         } catch (error) {
           if (abortSignal.aborted || canRetry(error)) throw error
           failure = error
@@ -133,13 +134,15 @@ export class WatchingService {
     'storage',
   )
     .pipe(
-      filter(({ key }) => key === KEY),
+      filter(({ key }) => !key || key.startsWith(PREFIX)),
       takeUntilDestroyed(),
     )
-    .subscribe(({ newValue }) => this.set(parse(newValue)))
+    .subscribe(() => this.sync())
 
   readonly list = this.watches.asReadonly()
-  readonly mined = computed(() => this.watches().filter(isMined).length)
+  readonly mined = computed(
+    () => this.watches().filter(({ block }) => block).length,
+  )
 
   readonly audible = !!this.audio
 
@@ -163,6 +166,7 @@ export class WatchingService {
   )
 
   constructor() {
+    rings([], this.watches(), this.rung)
     inject(DestroyRef).onDestroy(() => {
       this.sound.unsubscribe()
       void this.audio?.close()
@@ -175,25 +179,33 @@ export class WatchingService {
 
   /** Plays the sound, so that the user knows what to listen for. */
   add(txid: string) {
-    this.readAt.delete(txid)
-    this.save([...this.watches(), { txid, height: null, missing: false }])
+    this.save({ txid, since: Date.now(), block: null, missing: false })
     this.play()
   }
 
   remove(txid: string) {
-    this.save(this.watches().filter(watch => watch.txid !== txid))
+    this.storage?.removeItem(PREFIX + txid)
+    this.sync()
     if (!this.watches().length) this.sound.unsubscribe()
   }
 
-  private save(watches: readonly Watch[]) {
-    this.storage?.setItem(KEY, JSON.stringify(watches))
-    this.set(watches)
+  private load() {
+    return Object.keys(this.storage ?? {})
+      .filter(key => key.startsWith(PREFIX))
+      .map(key => parse(this.storage?.getItem(key)))
+      .filter(watch => !!watch)
+      .sort((a, b) => a.since - b.since)
   }
 
-  private set(watches: readonly Watch[]) {
-    const ring = rings(this.watches(), watches)
-    this.watches.set(watches)
-    if (ring && this.allowed()) this.play()
+  private save(watch: Watch) {
+    this.storage?.setItem(PREFIX + watch.txid, JSON.stringify(watch))
+    this.sync()
+  }
+
+  private sync() {
+    const before = this.watches()
+    this.watches.set(this.load())
+    if (rings(before, this.watches(), this.rung) && this.allowed()) this.play()
   }
 
   private play() {

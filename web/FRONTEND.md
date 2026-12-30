@@ -46,9 +46,9 @@ Same-origin `/api`, through the functions of `@bitcoin-ui/scene/feed` alone.
   `select` opens a card afresh, `follow` opens one from inside another, `back` returns. The `Scene`
   directive turns its `pick` into calls on the scene; nothing else calls `focus` or `home`.
 - `WatchingService`, provided there too, holds the transactions the user asked to be told about, in
-  `localStorage` until removed. While `FeedService.txindexStatus` is `ready`, it reads each waiting
-  one once a block. When one gets a confirmation, it plays `minedSound`, once for each block, and
-  "Mined" starts the tab's title until the row is removed.
+  `localStorage` until removed, each under its own key. While `FeedService.txindexStatus` is `ready`,
+  it reads each waiting one once a block. When one gets a confirmation, it plays `minedSound`, once
+  for each block hash, and "Mined" starts the tab's title until the row is removed.
 
 ## Shared libraries
 
