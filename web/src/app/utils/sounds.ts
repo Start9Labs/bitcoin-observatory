@@ -124,7 +124,7 @@ function space(
   return { now, swell, voice, wind, tone }
 }
 
-/** Radio tones rising out of deep space, answered by a warm chord as the block joins the chain. Returns its length in seconds, echoes included. */
+/** Returns its length in seconds, echoes included. */
 export function minedSound(audio: BaseAudioContext, to: AudioNode) {
   const { now, swell, voice, wind, tone } = space(audio, to, 5, 1)
 
@@ -163,7 +163,7 @@ export function minedSound(audio: BaseAudioContext, to: AudioNode) {
   return 9
 }
 
-/** One of the same radio tones, short: sound is on. Returns its length in seconds, echoes included. */
+/** Returns its length in seconds, echoes included. */
 export function readySound(audio: BaseAudioContext, to: AudioNode) {
   space(audio, to, 1, 0.04).tone(TONES[2], 0.02, 0.16)
   return 2

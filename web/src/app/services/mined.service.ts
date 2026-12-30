@@ -40,8 +40,6 @@ import { SelectionService } from './selection.service'
 
 const MUTED = 'bitcoin-ui/muted'
 
-type Sound = typeof minedSound
-
 /** Null where the browser has Web Audio turned off. */
 function player() {
   try {
@@ -61,7 +59,6 @@ export class MinedService {
   private readonly store = inject(FeedService)
   private readonly selection = inject(SelectionService)
 
-  /** The open transactions seen in the mempool. */
   private readonly watched = linkedSignal<
     readonly string[],
     ReadonlyMap<string, WatchedTx>
@@ -77,12 +74,10 @@ export class MinedService {
   private readonly audio = player()
   private sound = Subscription.EMPTY
 
-  /** Those behind the open card, whose own transaction `SelectionService` reads again. The mined ones stay in, since a change here cancels the read under way. */
+  /** The mined ones stay in, since a change here cancels the read under way. */
   private readonly behind = computed(
-    (selected = this.selection.selected()) =>
-      [...this.watched().keys()].filter(
-        txid => !(selected?.kind === 'tx' && selected.txid === txid),
-      ),
+    () =>
+      [...this.watched().keys()].filter(txid => txid !== this.selection.txid()),
     { equal: (a, b) => String(a) === String(b) },
   )
 
@@ -95,7 +90,9 @@ export class MinedService {
   private readonly reading = resource({
     params: () => {
       const tip = this.tip()
-      return tip && this.indexed() ? { tip, txids: this.behind() } : undefined
+      return tip && this.store.txindex()?.synced
+        ? { tip, txids: this.behind() }
+        : undefined
     },
     loader: async ({ params: { tip, txids }, abortSignal }) => {
       let failure: unknown
@@ -154,13 +151,6 @@ export class MinedService {
     }),
   ]
 
-  /** Without its transaction index, a node cannot find a transaction once it is mined. */
-  readonly indexed = computed(() =>
-    this.store
-      .chain()
-      ?.indexes.some(({ name, synced }) => name === 'txindex' && synced),
-  )
-
   readonly audible = !!this.audio
 
   readonly muted = signal(this.storage?.getItem(MUTED) === 'true')
@@ -200,7 +190,7 @@ export class MinedService {
     else this.play(readySound)
   }
 
-  private play(sound: Sound) {
+  private play(sound: typeof minedSound) {
     const { audio } = this
     if (!audio) return
     this.sound.unsubscribe()

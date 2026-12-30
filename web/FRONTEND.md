@@ -48,9 +48,7 @@ Same-origin `/api`, through the functions of `@bitcoin-ui/scene/feed` alone.
 - `MinedService` follows each open transaction it has seen in the mempool, those `back` returns to
   included, and reads them once a block while the node has its transaction index. When one gets a
   confirmation, it puts "Mined" in the tab's title and plays `minedSound`, once for each block, unless
-  `localStorage` says it is muted or the browser still blocks sound. `MinedWatch` makes those
-  decisions. In the mock, a transaction whose id starts with 0 is mined two blocks after it is first
-  opened.
+  `localStorage` says it is muted or the browser still blocks sound.
 
 ## Shared libraries
 
@@ -60,7 +58,7 @@ it. Types, constants and the feed client come from `@bitcoin-ui/scene/api`, `/co
 
 ## Verify
 
-`npm run check` (types, and the tests of `MinedWatch`), `npm run format:check`, `npm run build`.
+`npm run check`, `npm run format:check`, `npm run build`.
 
 ## Rules
 

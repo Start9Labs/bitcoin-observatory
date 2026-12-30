@@ -1,5 +1,5 @@
 import { DatePipe, DecimalPipe } from '@angular/common'
-import { Component, computed, inject } from '@angular/core'
+import { Component, inject } from '@angular/core'
 import { TuiButton, TuiLink, TuiLoader } from '@taiga-ui/core'
 import { TuiList } from '@taiga-ui/layout'
 
@@ -18,9 +18,17 @@ import { Payee } from './payee'
       <p class="g-secondary">{{ error | refusal }}</p>
     } @else if (selection.tx.value(); as tx) {
       @if (tx.height === null) {
-        @if (untold(); as reason) {
-          <p class="g-secondary">{{ reason }}</p>
-        } @else if (mined.indexed() && mined.audible && !mined.muted()) {
+        @if (store.txindex() === null) {
+          <p class="g-secondary">
+            This node keeps no transaction index, so this page cannot tell when
+            it is mined
+          </p>
+        } @else if (store.txindex()?.synced === false) {
+          <p class="g-secondary">
+            This node is still building its transaction index, so this page
+            cannot tell yet when it is mined
+          </p>
+        } @else if (store.txindex() && mined.audible && !mined.muted()) {
           @if (mined.allowed()) {
             <p class="g-secondary">You will hear a sound when it is mined</p>
           } @else {
@@ -174,7 +182,15 @@ import { Payee } from './payee'
     } @else if (selection.tx.status() === 'loading') {
       <tui-loader />
     } @else {
-      <p class="g-secondary">{{ missing() }}</p>
+      <p class="g-secondary">
+        @if (store.txindex() === null) {
+          This node keeps no transaction index, so it can only show transactions
+          in its mempool
+        } @else {
+          This node does not know the transaction. One just sent can take a
+          moment to reach it, and will then show here.
+        }
+      </p>
     }
   `,
   styles: `
@@ -199,24 +215,8 @@ import { Payee } from './payee'
   ],
 })
 export class TxCard {
-  private readonly store = inject(FeedService)
-
+  protected readonly store = inject(FeedService)
   protected readonly selection = inject(SelectionService)
   protected readonly mined = inject(MinedService)
   protected readonly now = inject(NOW)
-
-  /** Why this page cannot tell when the transaction is mined. */
-  protected readonly untold = computed((chain = this.store.chain()) => {
-    const index = chain?.indexes.find(({ name }) => name === 'txindex')
-    if (!chain || index?.synced) return ''
-    return index
-      ? 'This node is still building its transaction index, so this page cannot tell yet when it is mined'
-      : 'This node keeps no transaction index, so this page cannot tell when it is mined'
-  })
-
-  protected readonly missing = computed(() =>
-    this.store.chain()?.indexes.every(({ name }) => name !== 'txindex')
-      ? 'This node keeps no transaction index, so it can only show transactions in its mempool'
-      : 'This node does not know the transaction. One just sent can take a moment to reach it, and will then show here.',
-  )
 }

@@ -13,7 +13,6 @@ export class MinedWatch {
   /** Those found while muted included. */
   private readonly announced = new Set<string>()
 
-  /** Follows a transaction once it has been seen in the mempool. A block calls for one sound, however late the rest of it is read. */
   observe(
     before: WatchedTx | undefined,
     tx: Read | null,
