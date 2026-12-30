@@ -1,21 +1,50 @@
 import { DatePipe, DecimalPipe } from '@angular/common'
-import { Component, computed, inject } from '@angular/core'
-import { TuiLink, TuiLoader } from '@taiga-ui/core'
+import { Component, inject } from '@angular/core'
+import { TuiButton, TuiLink, TuiLoader } from '@taiga-ui/core'
 import { TuiList } from '@taiga-ui/layout'
 
 import { Copy } from '../../../components/copy'
 import { BtcPipe, DurationPipe, FeeRatePipe } from '../../../pipes/format'
 import { RefusalPipe } from '../../../pipes/refusal'
 import { FeedService, NOW } from '../../../services/feed.service'
+import { MinedService } from '../../../services/mined.service'
 import { SelectionService } from '../../../services/selection.service'
 import { Payee } from './payee'
 
 @Component({
   selector: 'app-tx-card',
   template: `
+    @let txindex = store.txindexStatus();
     @if (selection.tx.error(); as error) {
       <p class="g-secondary">{{ error | refusal }}</p>
     } @else if (selection.tx.value(); as tx) {
+      @if (tx.height === null) {
+        @if (txindex === 'missing') {
+          <p class="g-secondary">
+            This node keeps no transaction index, so this page cannot tell when
+            it is mined
+          </p>
+        } @else if (txindex === 'building') {
+          <p class="g-secondary">
+            This node is still building its transaction index, so this page
+            cannot tell yet when it is mined
+          </p>
+        } @else if (txindex === 'ready' && mined.audible && !mined.muted()) {
+          @if (mined.allowed()) {
+            <p class="g-secondary">You will hear a sound when it is mined</p>
+          } @else {
+            <button
+              appearance="primary"
+              iconStart="@tui.volume-x"
+              tuiButton
+              type="button"
+              (click)="mined.toggle()"
+            >
+              Turn on sound for when it is mined
+            </button>
+          }
+        }
+      }
       <dl compact tuiList="s">
         <dt>Id</dt>
         <dd [appCopy]="tx.txid"></dd>
@@ -154,7 +183,20 @@ import { Payee } from './payee'
     } @else if (selection.tx.status() === 'loading') {
       <tui-loader />
     } @else {
-      <p class="g-secondary">{{ missing() }}</p>
+      <p class="g-secondary">
+        @if (txindex === 'missing') {
+          This node keeps no transaction index, so it can only show transactions
+          in its mempool
+        } @else {
+          This node does not know the transaction. One just sent can take a
+          moment to reach it, and will then show here.
+        }
+      </p>
+    }
+  `,
+  styles: `
+    [tuiButton] {
+      margin-block-start: 0.5rem;
     }
   `,
   host: { class: 'g-card' },
@@ -167,20 +209,15 @@ import { Payee } from './payee'
     DurationPipe,
     FeeRatePipe,
     Payee,
+    TuiButton,
     TuiLink,
     TuiList,
     TuiLoader,
   ],
 })
 export class TxCard {
-  private readonly store = inject(FeedService)
-
+  protected readonly store = inject(FeedService)
   protected readonly selection = inject(SelectionService)
+  protected readonly mined = inject(MinedService)
   protected readonly now = inject(NOW)
-
-  protected readonly missing = computed(() =>
-    this.store.chain()?.indexes.every(({ name }) => name !== 'txindex')
-      ? 'This node keeps no transaction index, so it can only show transactions in its mempool'
-      : 'This node does not know the transaction. One just sent can take a moment to reach it, and will then show here.',
-  )
 }

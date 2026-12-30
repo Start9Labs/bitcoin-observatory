@@ -59,6 +59,13 @@ export class FeedService {
   readonly indexer = computed(() => this.state()?.indexer)
   readonly history = computed(() => this.state()?.history)
 
+  readonly txindexStatus = computed((chain = this.chain()) => {
+    if (!chain) return 'unknown'
+    const index = chain.indexes.find(({ name }) => name === 'txindex')
+    if (!index) return 'missing'
+    return index.synced ? 'ready' : 'building'
+  })
+
   readonly answering = computed(() => this.state()?.status === 'ok')
 
   /** The heights the chain cache has reached and is headed for, as counts of blocks. */

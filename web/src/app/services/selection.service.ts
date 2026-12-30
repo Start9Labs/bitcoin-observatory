@@ -53,7 +53,7 @@ export class SelectionService {
   })
 
   readonly selected = computed(() => this.trail().at(-1) ?? null)
-  private readonly txid = computed((selected = this.selected()) =>
+  readonly txid = computed((selected = this.selected()) =>
     selected?.kind === 'tx' ? selected.txid : undefined,
   )
   /** What the pointer is over in the scene. */
@@ -62,6 +62,15 @@ export class SelectionService {
   readonly pointed = signal<Pick | null>(null)
 
   readonly nested = computed(() => this.trail().length > 1)
+
+  /** The transactions among the open card and those it was reached through. */
+  readonly txids = computed(
+    () =>
+      this.trail()
+        .filter(selected => selected.kind === 'tx')
+        .map(({ txid }) => txid),
+    { equal: (a, b) => String(a) === String(b) },
+  )
 
   readonly tx = resource({
     params: this.txid,
@@ -137,7 +146,7 @@ export class SelectionService {
     () => this.tx.hasValue() && this.tx.value() === null,
   )
 
-  /** The open transaction, once the node has not known it. Kept through refusals, so that each opening gets one round of looks. */
+  /** Kept through refusals, so that each opening gets one round of looks. */
   private readonly retryTxid = linkedSignal<
     string | undefined,
     string | undefined
@@ -147,7 +156,7 @@ export class SelectionService {
       previous?.value === txid || this.txMissing() ? txid : undefined,
   })
 
-  /** One just sent may still be on its way to the node. After these looks, it is read again at each block. */
+  /** One just sent may still be on its way to the node. */
   protected readonly lookAgain = effect(onCleanup => {
     if (!this.retryTxid()) return
     const looks = interval(LOOK_AGAIN_MS)
