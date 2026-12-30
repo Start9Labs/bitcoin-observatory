@@ -7,8 +7,8 @@ import { Copy } from '../../../components/copy'
 import { BtcPipe, DurationPipe, FeeRatePipe } from '../../../pipes/format'
 import { RefusalPipe } from '../../../pipes/refusal'
 import { FeedService, NOW } from '../../../services/feed.service'
-import { MinedService } from '../../../services/mined.service'
 import { SelectionService } from '../../../services/selection.service'
+import { WatchingService } from '../../../services/watching.service'
 import { Payee } from './payee'
 
 @Component({
@@ -19,31 +19,43 @@ import { Payee } from './payee'
       <p class="g-secondary">{{ error | refusal }}</p>
     } @else if (selection.tx.value(); as tx) {
       @if (tx.height === null) {
-        @if (txindex === 'missing') {
-          <p class="g-secondary">
-            This node keeps no transaction index, so this page cannot tell when
-            it is mined
-          </p>
-        } @else if (txindex === 'building') {
-          <p class="g-secondary">
-            This node is still building its transaction index, so this page
-            cannot tell yet when it is mined
-          </p>
-        } @else if (txindex === 'ready' && mined.audible && !mined.muted()) {
-          @if (mined.allowed()) {
-            <p class="g-secondary">You will hear a sound when it is mined</p>
+        <section>
+          @if (watching.find(tx.txid)) {
+            <button
+              appearance="secondary"
+              iconStart="@tui.bell-off"
+              size="s"
+              tuiButton
+              type="button"
+              (click)="watching.remove(tx.txid)"
+            >
+              Stop watching
+            </button>
+            @if (watching.audible) {
+              <p class="g-secondary">
+                Keep this tab open to hear a sound when it is mined
+              </p>
+            }
           } @else {
             <button
               appearance="primary"
-              iconStart="@tui.volume-x"
+              iconStart="@tui.bell"
+              size="s"
               tuiButton
               type="button"
-              (click)="mined.toggle()"
+              [disabled]="txindex !== 'ready'"
+              (click)="watching.add(tx.txid)"
             >
-              Turn on sound for when it is mined
+              Notify me when mined
             </button>
+            @if (txindex === 'missing' || txindex === 'building') {
+              <p class="g-secondary">
+                This page cannot tell when it is mined until this node has a
+                full transaction index
+              </p>
+            }
           }
-        }
+        </section>
       }
       <dl compact tuiList="s">
         <dt>Id</dt>
@@ -188,14 +200,13 @@ import { Payee } from './payee'
           This node keeps no transaction index, so it can only show transactions
           in its mempool
         } @else {
-          This node does not know the transaction. One just sent can take a
-          moment to reach it, and will then show here.
+          This node cannot find this transaction
         }
       </p>
     }
   `,
   styles: `
-    [tuiButton] {
+    [tuiButton] + p {
       margin-block-start: 0.5rem;
     }
   `,
@@ -218,6 +229,6 @@ import { Payee } from './payee'
 export class TxCard {
   protected readonly store = inject(FeedService)
   protected readonly selection = inject(SelectionService)
-  protected readonly mined = inject(MinedService)
+  protected readonly watching = inject(WatchingService)
   protected readonly now = inject(NOW)
 }

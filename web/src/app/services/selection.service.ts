@@ -53,7 +53,7 @@ export class SelectionService {
   })
 
   readonly selected = computed(() => this.trail().at(-1) ?? null)
-  readonly txid = computed((selected = this.selected()) =>
+  private readonly txid = computed((selected = this.selected()) =>
     selected?.kind === 'tx' ? selected.txid : undefined,
   )
   /** What the pointer is over in the scene. */
@@ -62,15 +62,6 @@ export class SelectionService {
   readonly pointed = signal<Pick | null>(null)
 
   readonly nested = computed(() => this.trail().length > 1)
-
-  /** The transactions among the open card and those it was reached through. */
-  readonly txids = computed(
-    () =>
-      this.trail()
-        .filter(selected => selected.kind === 'tx')
-        .map(({ txid }) => txid),
-    { equal: (a, b) => String(a) === String(b) },
-  )
 
   readonly tx = resource({
     params: this.txid,
@@ -141,6 +132,26 @@ export class SelectionService {
         refresh(this.address)
       })
   })
+
+  private readonly tip = computed(() => this.store.blocks()[0]?.hash)
+  /** The tip when the open transaction was last asked for. */
+  private askedAt?: string
+
+  protected readonly txRefresh = [
+    effect(() => {
+      if (this.tx.isLoading()) this.askedAt = untracked(this.tip)
+    }),
+    // A block that arrived during the read may hold it.
+    effect(() => {
+      if (this.tx.hasValue() && this.tx.value()?.height === null)
+        untracked(() => this.askedAt !== this.tip() && refresh(this.tx))
+    }),
+    // A read that failed is tried again with the next sample, a minute away at most.
+    effect(() => {
+      this.store.history()
+      untracked(() => this.tx.status() === 'error' && refresh(this.tx))
+    }),
+  ]
 
   private readonly txMissing = computed(
     () => this.tx.hasValue() && this.tx.value() === null,

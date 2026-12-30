@@ -17,8 +17,8 @@ import { Panel } from '../../components/panel'
 import { DurationPipe, SiPipe } from '../../pipes/format'
 import { AuthService } from '../../services/auth.service'
 import { FeedService } from '../../services/feed.service'
-import { MinedService } from '../../services/mined.service'
 import { SelectionService } from '../../services/selection.service'
+import { WatchingService } from '../../services/watching.service'
 import { isPressing, isTyping } from '../../utils/typing'
 import { Details } from './details'
 import { Blocks } from './panels/blocks'
@@ -28,6 +28,7 @@ import { Node } from './panels/node'
 import { Overview } from './panels/overview'
 import { Peers } from './panels/peers'
 import { Reachability } from './panels/reachability'
+import { Watching } from './panels/watching'
 import { Scene } from './scene'
 import { Search } from './search'
 import { Sectors } from './sectors'
@@ -43,22 +44,6 @@ import { Sectors } from './sectors'
       (picked)="selection.choose($event)"
     ></canvas>
     <ng-template #controls>
-      @if (mined.audible) {
-        <button
-          appearance="glass"
-          tuiIconButton
-          type="button"
-          [iconStart]="mined.silent() ? '@tui.volume-x' : '@tui.volume-2'"
-          [tuiHint]="
-            mined.silent()
-              ? 'Play a sound when an open transaction is mined'
-              : 'Mute the sound for a mined transaction'
-          "
-          (click)="mined.toggle()"
-        >
-          {{ mined.silent() ? 'Unmute' : 'Mute' }}
-        </button>
-      }
       @if (scene.handle()) {
         <button
           appearance="glass"
@@ -242,6 +227,14 @@ import { Sectors } from './sectors'
         </div>
 
         <div class="start">
+          @if (watching.list().length) {
+            <section appPanel="Watching">
+              @if (watching.mined(); as mined) {
+                <span class="g-positive">{{ mined }} mined</span>
+              }
+              <ng-template #content><app-watching /></ng-template>
+            </section>
+          }
           <section appPanel="Overview" [ready]="!!store.chain()">
             <ng-template #content><app-overview /></ng-template>
           </section>
@@ -588,7 +581,7 @@ import { Sectors } from './sectors'
     '(document:keydown.space)': 'space($event)',
     '(document:fullscreenchange)': 'onFullscreen()',
   },
-  providers: [FeedService, SelectionService, MinedService],
+  providers: [FeedService, SelectionService, WatchingService],
   imports: [
     ChainProgress,
     Blocks,
@@ -614,6 +607,7 @@ import { Sectors } from './sectors'
     TuiNotification,
     TuiStatus,
     TuiTitle,
+    Watching,
   ],
 })
 export default class Dashboard {
@@ -623,7 +617,7 @@ export default class Dashboard {
 
   protected readonly store = inject(FeedService)
   protected readonly selection = inject(SelectionService)
-  protected readonly mined = inject(MinedService)
+  protected readonly watching = inject(WatchingService)
   protected readonly auth = inject(AuthService)
   protected readonly isTyping = isTyping
   protected readonly links = {
