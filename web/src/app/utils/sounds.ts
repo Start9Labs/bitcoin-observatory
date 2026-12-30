@@ -18,13 +18,8 @@ function noise(audio: BaseAudioContext, seconds: number, decay: number) {
   return buffer
 }
 
-/** The hall a sound plays in, `size` seconds deep, and the instruments in it. Times are seconds from now. */
-function space(
-  audio: BaseAudioContext,
-  to: AudioNode,
-  size: number,
-  echo: number,
-) {
+/** The hall the sound plays in and the instruments in it. Times are seconds from now. */
+function space(audio: BaseAudioContext, to: AudioNode) {
   const now = audio.currentTime
 
   const out = new DynamicsCompressorNode(audio, {
@@ -38,7 +33,7 @@ function space(
   dry.connect(out)
   const hall = new DelayNode(audio, { delayTime: 0.06 })
   hall
-    .connect(new ConvolverNode(audio, { buffer: noise(audio, size, 3) }))
+    .connect(new ConvolverNode(audio, { buffer: noise(audio, 5, 3) }))
     .connect(new BiquadFilterNode(audio, { frequency: 3200, Q: 0.3 }))
     .connect(new GainNode(audio, { gain: 0.9 }))
     .connect(out)
@@ -104,7 +99,7 @@ function space(
 
   const tone = (frequency: number, start: number, end: number) => {
     const volume = swell(0.17, start, start + 0.012, end)
-    volume.connect(new GainNode(audio, { gain: echo })).connect(sides[0])
+    volume.connect(sides[0])
     // A fast flutter in the loudness is what makes it sound like radio.
     const flutter = new GainNode(audio, { gain: 0.78 })
     flutter.connect(volume)
@@ -126,7 +121,7 @@ function space(
 
 /** Returns its length in seconds, echoes included. */
 export function minedSound(audio: BaseAudioContext, to: AudioNode) {
-  const { now, swell, voice, wind, tone } = space(audio, to, 5, 1)
+  const { now, swell, voice, wind, tone } = space(audio, to)
 
   wind(
     [
@@ -161,10 +156,4 @@ export function minedSound(audio: BaseAudioContext, to: AudioNode) {
     }
 
   return 9
-}
-
-/** Returns its length in seconds, echoes included. */
-export function readySound(audio: BaseAudioContext, to: AudioNode) {
-  space(audio, to, 1, 0.04).tone(TONES[2], 0.02, 0.16)
-  return 2
 }

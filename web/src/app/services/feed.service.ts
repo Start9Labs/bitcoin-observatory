@@ -63,7 +63,8 @@ export class FeedService {
     if (!chain) return 'unknown'
     const index = chain.indexes.find(({ name }) => name === 'txindex')
     if (!index) return 'missing'
-    return index.synced ? 'ready' : 'building'
+    // While a loaded snapshot's history is validated, the index skips new blocks and still counts as synced.
+    return index.synced && !chain.backgroundValidation ? 'ready' : 'building'
   })
 
   readonly answering = computed(() => this.state()?.status === 'ok')
