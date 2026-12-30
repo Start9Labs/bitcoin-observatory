@@ -19,19 +19,16 @@ import { Payee } from './payee'
       <p class="g-secondary">{{ error | refusal }}</p>
     } @else if (selection.tx.value(); as tx) {
       @if (tx.height === null) {
-        @if (txindex === 'missing') {
+        @if (txindex === 'missing' || txindex === 'building') {
           <p class="g-secondary">
-            This node keeps no transaction index, so this page cannot tell when
-            it is mined
-          </p>
-        } @else if (txindex === 'building') {
-          <p class="g-secondary">
-            This node is still building its transaction index, so this page
-            cannot tell yet when it is mined
+            This page cannot tell when it is mined until this node has a full
+            transaction index
           </p>
         } @else if (txindex === 'ready' && mined.audible && !mined.muted()) {
           @if (mined.allowed()) {
-            <p class="g-secondary">You will hear a sound when it is mined</p>
+            <p class="g-secondary">
+              Keep this open to hear a sound when it is mined
+            </p>
           } @else {
             <button
               appearance="primary"
@@ -188,8 +185,7 @@ import { Payee } from './payee'
           This node keeps no transaction index, so it can only show transactions
           in its mempool
         } @else {
-          This node does not know the transaction. One just sent can take a
-          moment to reach it, and will then show here.
+          This node cannot find this transaction
         }
       </p>
     }
